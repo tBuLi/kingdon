@@ -42,7 +42,7 @@ def poly_format(poly_args):
     return '+'.join(terms).replace('+-', '-')
 
 
-def _find_shared_sums(expr, iso_vars, prelude, start_count=0, sum_map=None):
+def _find_shared_sums(expr, iso_vars, prelude, start_count=0, sum_map=None, prefix=''):
     """Phase 1: Find shared sums across components and extract them."""
     array_count = sum(1 for e in expr if isinstance(e, list) and e)
     if not iso_vars or array_count < 2:
@@ -81,9 +81,7 @@ def _find_shared_sums(expr, iso_vars, prelude, start_count=0, sum_map=None):
                     sub = [r_terms[i] for i in si]
                     sub_i = [r_idx[i] for i in si]
 
-                    g = abs(sub[0][0])
-                    for i in range(1, len(sub)):
-                        g = math.gcd(abs(int(g)), abs(int(sub[i][0])))
+                    g = math.gcd(*(int(t[0]) for t in sub)) or 1  # Floats below one all truncate to zero.
 
                     norm = [[t[0] // g if isinstance(t[0], int) else t[0] / g, *t[1:]]
                             for t in sub]
@@ -116,12 +114,12 @@ def _find_shared_sums(expr, iso_vars, prelude, start_count=0, sum_map=None):
         if len(vc) < 2:
             continue
 
-        sn = 't' + str(sum_count)
+        sn = f'{prefix}t{sum_count}'
         sum_count += 1
         norm = cand['occs'][0]['norm']
         prelude.append((sn, [list(t) for t in norm]))
 
-        if (sum_map is not None and len(norm) == 2
+        if (sum_map is not None and len(norm) == 2 and norm[0][0] == 1 and abs(norm[1][0]) == 1
                 and len(norm[0]) == 2 and len(norm[1]) == 2):
             # offset_sign: +1 for difference (t=a-b → a=t+b), -1 for sum (t=a+b → a=t-b)
             offset_sign = 1 if norm[1][0] < 0 else -1
@@ -189,7 +187,7 @@ def _isolate(expr, iso_list):
                     if coeff == p:
                         # Positive: remove coefficient, prepend 1 if next is string
                         r = list(product[1:])
-                        if r and isinstance(r[0], str):
+                        if not r or isinstance(r[0], str):
                             r = [1] + r
                         terms_with_p.append(r)
                     elif coeff is not None and coeff == -p:
@@ -265,7 +263,7 @@ def _walk_terms(expr):
             yield term
 
 
-def _find_shared_products(expr, prot, prelude):
+def _find_shared_products(expr, prot, prelude, prefix=''):
     """Phase 3: Find repeated factor pairs and extract them."""
     prods = {}
     prot_set = set(prot or [])
@@ -306,7 +304,7 @@ def _find_shared_products(expr, prot, prelude):
                     j += 1
                     continue
                 if prods.get((ti, tj), 0) > 1:
-                    combined = f'{ti}{tj}'
+                    combined = f'{prefix}{ti}_{tj}'
                     term[i] = combined
                     term.pop(j)
                 else:
@@ -319,7 +317,7 @@ def _find_shared_products(expr, prot, prelude):
                 substitute_pairs(term)
 
     for k in prod_list:
-        combined = f'{k[0]}{k[1]}'
+        combined = f'{prefix}{k[0]}_{k[1]}'
         prelude.append((combined, [[1, k[0], k[1]]]))
 
 
@@ -451,17 +449,21 @@ def poly_cse(expr, prot=None, iso=None):
     prelude = []
     iso_vars = [x for x in (iso or []) if isinstance(x, str)]
     iso_nums = [x for x in (iso or []) if not isinstance(x, str)]
+    # Temporaries start with a prefix that no variable starts with, so they cannot share a name with one.
+    prefix = '_'
+    while any(v.startswith(prefix) for v in iso_vars):
+        prefix += '_'
 
     # Phase 1: Find shared sums
     sum_map = {}
-    has_mixed = _find_shared_sums(expr, iso_vars, prelude, 0, sum_map)
+    has_mixed = _find_shared_sums(expr, iso_vars, prelude, 0, sum_map, prefix)
 
     # Phase 2: Substitute extracted sums and find more shared structure
     if has_mixed and sum_map:
         _substitute_extracted(expr, sum_map)
         t_vars = list({v['tn'] for v in sum_map.values()})
         sum_map2 = {}
-        r2 = _find_shared_sums(expr, t_vars, prelude, has_mixed, sum_map2)
+        r2 = _find_shared_sums(expr, t_vars, prelude, has_mixed, sum_map2, prefix)
         has_mixed = max(has_mixed, r2)
         if sum_map2:
             _substitute_extracted(expr, sum_map2)
@@ -477,14 +479,14 @@ def poly_cse(expr, prot=None, iso=None):
     # Apply linear dependencies (after isolation)
     if dep:
         for d in dep['deps']:
-            rn = 'u' + str(d['comp'])
+            rn = f"{prefix}u{d['comp']}"
             prelude.append((rn, list(expr[d['comp']])))
             expr[d['comp']] = [[1, rn]]
-        expr[dep['heaviest']] = [[-d['sign'], d['cv'], 'u' + str(d['comp'])]
+        expr[dep['heaviest']] = [[-d['sign'], d['cv'], f"{prefix}u{d['comp']}"]
                                   for d in dep['deps']]
 
     # Phase 5: Find shared products
-    _find_shared_products(expr, prot, prelude)
+    _find_shared_products(expr, prot, prelude, prefix)
 
     return prelude, expr
 
@@ -642,6 +644,14 @@ class Polynomial:
         if len(self.args) == 1:
             return bool(self.args[0][0])
         return bool(self.args)
+
+    def collect(self, symbols) -> dict[tuple, "Polynomial"]:
+        """ This polynomial as :code:`{monomial in symbols: coefficient}`, in which each coefficient is a polynomial in the other symbols. """
+        collected = {}
+        for coeff, *factors in self.args:
+            monomial = tuple(f for f in factors if f in symbols)
+            collected[monomial] = collected.get(monomial, 0) + self.__class__([[coeff, *(f for f in factors if f not in symbols)]])
+        return collected
 
     def diff(self, var):
         """Differentiate with respect to var (string or Polynomial.fromname(string))."""

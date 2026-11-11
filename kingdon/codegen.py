@@ -106,19 +106,27 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
     return best_MVType, best_layout
 
 
-def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
+def symbolic_layout(mv: MultiVector) -> dict:
+    """ The layout of a symbolic multivector: a coefficient that is a number is a fixed component, and any other is free. """
+    def is_number(x):
+        try: float(x); return True
+        except (ValueError, TypeError): return False
+    layout = {k: float(f) if is_number(f := str(v)) else ... for k, v in mv.items()}
+    # A zero coefficient carries no structural information: but full_layout could result in zeros.
+    return {k: v for k, v in layout.items() if v != 0.0}
+
+
+def funcname(name: str, mvs) -> str:
+    """ The name of the code generated for these multivectors, which is always an identifier. """
+    return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X') for mv in mvs)
+
+
+def symbolic_pass(codegen, *mvs, name=None):
     """
-    :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
-        that returns a :class:`~kingdon.multivector.MultiVector`.
-    :param mvs: Any remaining positional arguments are taken to be symbolic :class:`~kingdon.multivector.MultiVector`'s.
-    :param lambdifier: The function that turns the symbolic expressions into a python function.
-        Defaults to :func:`lambdify`.
-    :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
-    :return: Instance of :class:`CompiledExpression`.
+    Run :code:`codegen` on the symbolic :code:`mvs`.
+
+    :return: the name and the arguments of the function to generate, the keys and expressions of its output, the type of that output, and the index of the multivector that :code:`codegen` modified using set, if any.
     """
-    lambdifier = lambdifier or lambdify
-    if lambdifier_kwargs:
-        lambdifier = partial(lambdifier, **lambdifier_kwargs)
     algebra = mvs[0].algebra
     mvs_orig = [copy.deepcopy(mv) for mv in mvs]
 
@@ -131,13 +139,7 @@ def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asa
         res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        def is_number(x):
-            try: float(x); return True
-            except (ValueError, TypeError): return False
-        res_layout = {k: float(f) if is_number(f := str(v)) else ... for k, v in res.items()}
-        # A zero coefficient carries no structural information: but full_layout could result in zeros.
-        res_layout = {k: v for k, v in res_layout.items() if v != 0.0}
-        MVType, layout = resolve_layout(algebra._type_layouts, res_layout, default=algebra.mvtype)
+        MVType, layout = resolve_layout(algebra._type_layouts, symbolic_layout(res), default=algebra.mvtype)
 
         if layout:
             # In full_layout mode the result carries every free component of its type.
@@ -145,31 +147,95 @@ def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asa
             res = {k: res.get(k, 0) for k, v in layout.items()
                    if v == ... and (algebra.full_layout or k in res)}
 
-    funcname = f'{codegen.__name__}_' + '_x_'.join(f"{format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X')}" for mv in mvs)
     args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
             for arg_name, arg in zip(string.ascii_uppercase, mvs)}
+    keys = () if output_mv_idx is not None else tuple(res.keys())
+    return funcname(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, output_mv_idx
 
-    keys, exprs = tuple(res.keys()), list(res.values())
-    if output_mv_idx is not None:
-        keys = ()
-    func = lambdifier(
-        args, exprs, funcname=funcname, cse=algebra.cse, output_mv_idx=output_mv_idx
-    )
-    return CompiledExpression(
-        algebra, keys, func, MVType or algebra.mvtype, output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray
-    )
 
-def do_compile(codegen, *tapes, wrapper=None, values_asarray=None) -> CompiledExpression:
+def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
+    """
+    :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
+        that returns a :class:`~kingdon.multivector.MultiVector`.
+    :param mvs: Any remaining positional arguments are taken to be symbolic :class:`~kingdon.multivector.MultiVector`'s.
+    :param name: The name of the generated function starts with this. Defaults to the name of :code:`codegen`.
+    :param lambdifier: The function that turns the symbolic expressions into a python function.
+        Defaults to :func:`lambdify`.
+    :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
+    :return: Instance of :class:`CompiledExpression`.
+    """
+    lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
+    algebra = mvs[0].algebra
+    name, args, keys, exprs, MVType, output_mv_idx = symbolic_pass(codegen, *mvs, name=name)
+    func = lambdifier(args, exprs, funcname=name, cse=algebra.cse, output_mv_idx=output_mv_idx)
+    return CompiledExpression(algebra, keys, func, MVType, output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray)
+
+
+def split(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
+    """
+    Factor :code:`exprs` into the part that needs :code:`symbols` and the part that does not.
+
+    Every expression is collected by its monomials in :code:`symbols`, and the coefficient of each monomial, which holds all other symbols, gets a name: :code:`{prefix}0`, :code:`{prefix}1`, ...
+    Coefficients that are equal up to sign share a name, and a denominator without :code:`symbols` is divided out in the coefficients.
+
+    :return: the coefficients, and :code:`exprs` in terms of :code:`symbols` and the names of the coefficients.
+    """
+    names = {}
+
+    def factor(poly: Polynomial, denom=Polynomial(1)) -> Polynomial:
+        factored = Polynomial([])
+        for monomial, coefficient in poly.collect(symbols).items():
+            if coefficient and (denom != 1 or any(len(term) > 1 for term in coefficient.args)):
+                sign = -1 if coefficient.args[0][0] < 0 else 1
+                name = names.setdefault(RationalPolynomial(coefficient * sign, denom), f'{prefix}{len(names)}')
+                coefficient = Polynomial([[sign, name]])
+            factored = factored + coefficient * Polynomial([[1, *monomial]])
+        return factored
+
+    def factored(expr: RationalPolynomial) -> RationalPolynomial:
+        if expr.denom.collect(symbols).keys() <= {()}:
+            return RationalPolynomial(factor(expr.numer, expr.denom))
+        return RationalPolynomial(factor(expr.numer), factor(expr.denom))
+
+    exprs = [factored(expr if isinstance(expr, RationalPolynomial) else RationalPolynomial(Polynomial(expr))) for expr in exprs]
+    return list(names), exprs
+
+
+def do_compile_curried(codegen, *mvs, curried: tuple[int, ...], name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> tuple[CompiledExpression, CompiledExpression]:
+    """
+    Like :func:`do_compile_symbolic`, but split for currying the multivectors at the positions in :code:`curried`.
+
+    :return: the code that calculates the curried coefficients from the values of the curried multivectors, and the code that calculates the output from those coefficients followed by the values of the other multivectors.
+    """
+    lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
+    wrapper = wrapper or (lambda func: func)
+    algebra = mvs[0].algebra
+    name, args, keys, exprs, MVType, _ = symbolic_pass(codegen, *mvs, name=name)
+    held = {arg: values for i, (arg, values) in enumerate(args.items()) if i in curried}
+    remaining = {arg: values for i, (arg, values) in enumerate(args.items()) if i not in curried}
+    symbols = {_rp_var_name(v) for v in flatten(list(remaining.values()))}
+    prefix = 'K'
+    while any(_rp_var_name(v).startswith(prefix) for v in flatten(list(args.values()))):
+        prefix += '_'
+    coefficients, exprs = split(exprs, symbols, prefix)
+    names = [RationalPolynomial.fromname(f'{prefix}{i}') for i in range(len(coefficients))]
+    calculate = lambdifier(held, coefficients, funcname=f'{name}_coefficients', cse=algebra.cse)
+    func = lambdifier({prefix: names, **remaining}, exprs, funcname=f'{name}_curried', cse=algebra.cse)
+    return (CompiledExpression(algebra, (), calculate, None, wrapped_func=wrapper(calculate)),
+            CompiledExpression(algebra, keys, func, MVType, wrapped_func=wrapper(func), values_asarray=values_asarray))
+
+
+def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
     """ Non-symbolic compile. """
     algebra = tapes[0].algebra
     namespace = algebra.numspace
 
     res = codegen(*tapes)
-    funcname = f'{codegen.__name__}_' + '_x_'.join(f"{tape.type_number}" for tape in tapes)
-    header = f"def {funcname}({', '.join(t.expr for t in tapes)}):"
+    name = funcname(name or codegen.__name__, tapes)
+    header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
-    func = _build_and_cache_func(header, body_lines, funcname, namespace=namespace, count_ops=False)
+    func = _build_and_cache_func(header, body_lines, name, namespace=namespace, count_ops=False)
     return CompiledExpression(
         algebra, res.keys() if not isinstance(res, str) else (0,), func, res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
     )

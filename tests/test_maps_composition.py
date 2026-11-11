@@ -7,19 +7,39 @@ import operator
 
 import numpy as np
 import pytest
+import sympy
 
 from kingdon import Algebra, Bivector, MultiVector, Point, Vector
 
 from .maps_helpers import fails_loudly, same, sample
 
 
-@pytest.fixture
-def alg():
-    return Algebra(3)
+def contract(B, a):
+    return B | a
+
+
+PARTIAL_APPLICATIONS = {
+    'symbolic=False': lambda alg: alg.add_operator(contract, symbolic=False),
+    'custom codegen_symbolcls': lambda alg: alg.add_operator(contract, symbolic=True, codegen_symbolcls=sympy.Symbol),
+    'large built-in': lambda alg: alg.ip,
+}
 
 
 @pytest.fixture
-def f(alg):
+def kind():
+    return 'symbolic'
+
+
+@pytest.fixture
+def alg(kind):
+    return Algebra(3, large=kind == 'large built-in')
+
+
+@pytest.fixture
+def f(alg, kind):
+    if kind in PARTIAL_APPLICATIONS:
+        return PARTIAL_APPLICATIONS[kind](alg)(alg.blades.e12)
+
     @alg.add_operator(symbolic=True)
     def f(a):
         return a + (alg.blades.e12 | a)
@@ -66,6 +86,7 @@ def test_every_binary_operator_acts_on_the_output_of_a_map(f, a, x):
         assert same(op(f, x)(a), op(f(a), x))
 
 
+@pytest.mark.parametrize('kind', ['symbolic', *PARTIAL_APPLICATIONS])
 def test_every_binary_method_acts_on_the_output_of_a_map(alg, f, a, x):
     for name in ('gp', 'sw', 'proj', 'cp', 'acp', 'ip', 'lc', 'rc', 'sp', 'op', 'rp', 'add', 'sub', 'div'):
         assert same(getattr(x, name)(f)(a), getattr(x, name)(f(a)))  # e.g. x.gp(f)(a) == x.gp(f(a))
@@ -350,11 +371,8 @@ def product7(alg7):
     return product
 
 
-def test_large_builtin_given_a_map_fails_loudly(alg7, product7):
-    m, y = product7(sample(alg7.vector)), sample(alg7.vector)
-    for use in (lambda: alg7.gp(m, y), lambda: y * m, lambda: m * y, lambda: y >> m, lambda: m + y, lambda: y | m):
-        with fails_loudly():
-            use()
+def test_large_unary_builtin_given_a_map_fails_loudly(alg7, product7):
+    m = product7(sample(alg7.vector))
     for name in ('reverse', 'neg', 'involute', 'conjugate', 'square', 'inv', 'normsq', 'polarity', 'unpolarity', 'hodge', 'unhodge'):
         with fails_loudly():
             getattr(alg7, name)(m)

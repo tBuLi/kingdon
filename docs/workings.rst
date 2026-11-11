@@ -73,3 +73,35 @@ A layout may order its blades freely, but the indivdual blades in the layout hav
 to (an even permutation of) a basis blade of the algebra.
 Orientation is a property of the *basis*, set with the :code:`basis` argument of
 :class:`~kingdon.algebra.Algebra`, not of an individual type.
+
+Map internals
+-------------
+
+Every operator is an :class:`~kingdon.operator_dict.OperatorDict`, which the user docs call a Map, see :doc:`maps`.
+Two design decisions are not obvious from the code.
+
+Currying calculates coefficients, not literals
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:code:`g = f(x)` does not write the values of :code:`x` into the generated code.
+Arrays and symbols cannot be literals, and every new :code:`x` would need a new compile.
+Instead, code generation keeps :code:`x` symbolic and :func:`~kingdon.codegen.split` divides the result in two functions:
+one calculates the curried coefficients :code:`K0, K1, ...` from :code:`x`, the other takes them and the open arguments.
+Both are compiled once per set of types and keys and kept on the Map that :code:`g` was derived from, so :code:`f(x)` in a loop only calculates coefficients.
+The same holds for everything else that does not depend on the curried values, such as compositions and :code:`ismultilinear`.
+
+The consequence is that only structural zeros fold away, which follow from the algebra and the types or keys.
+A curried value that happens to be zero does not make the code sparser.
+
+A Map without a symbolic compile has nothing to split.
+It binds the curried values themselves onto its code, and is otherwise the same Map.
+
+Map operands bring their own arguments, except in a sum
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In a composition each Map operand brings its own open arguments, so :code:`f * g` is :code:`(a, b) -> f(a) * g(b)`.
+The exception is :code:`add` and :code:`sub` of two Maps, which share them, so :code:`f + g` is :code:`(a) -> f(a) + g(a)`.
+This asymmetry keeps multilinear maps multilinear: a shared :code:`f * g` would be quadratic and a separate :code:`f + g` would behave like :code:`a + b`, and neither has a kernel.
+
+A unary operation on a Map, such as :code:`-f` or :code:`f.inv()`, is reserved for that operation on the Map itself, as in linear algebra.
+It raises until it is implemented, so adding it later breaks nothing.

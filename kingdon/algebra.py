@@ -1,3 +1,4 @@
+import inspect
 import operator
 import re
 from itertools import product
@@ -14,7 +15,7 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import OperatorDict, UnaryOperatorDict, Registry, do_operation, resolve_and_expand
+from kingdon.operator_dict import OperatorDict, UnaryOperatorDict, Registry, Direct, map_from_kernel
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -219,9 +220,8 @@ class Algebra:
             self.large = self.d > 6
 
         if self.large:  # Do direct computation instead of codegen
-            self.registry = {f.name: resolve_and_expand(partial(do_operation, codegen=self.wrapper(codegen), algebra=self))
-                                     if self.wrapper else resolve_and_expand(partial(do_operation, codegen=codegen, algebra=self))
-                             for f in fields(self) if (codegen := f.metadata.get('codegen'))}
+            self.registry = {f.name: Direct(name=f.name, algebra=self, **f.metadata)
+                             for f in fields(self) if 'codegen' in f.metadata}
         else:
             # Prepare OperatorDict's
             self.registry = {f.name: f.type(name=f.name, algebra=self, **f.metadata)
@@ -236,8 +236,8 @@ class Algebra:
                                 '`full_layout` require `large=False`.')
             for k, cls in enumerate(KVECTORS[:self.d + 1]):
                 name = cls.__name__.lower()
-                setattr(self, name, partial(self.mvtype, self, grades=(k,)))
-                setattr(self, f'pseudo{name}', partial(self.mvtype, self, grades=(self.d - k,)))
+                setattr(self, name, self._constructor(name, self.mvtype, grades=(k,)))
+                setattr(self, f'pseudo{name}', self._constructor(f'pseudo{name}', self.mvtype, grades=(self.d - k,)))
         else:
             if not self.types:
                 self._kvectors = KVECTORS[:self.d+1]
@@ -251,10 +251,10 @@ class Algebra:
                                   if (layout := self._bind_layout(cls, name='x'))}  # an empty layout matches an empty result at zero cost in resolve_layout, and would beat every other type.
 
             # Add mv constructors to the algebra
-            for cls in self._type_layouts: setattr(self, cls.__name__.lower(), partial(cls, self))
+            for cls in self._type_layouts: setattr(self, cls.__name__.lower(), self._constructor(cls.__name__.lower(), cls))
             for k, cls in enumerate(self._kvectors):
                 if self.d - k < len(self._kvectors):
-                    setattr(self, f"pseudo{cls.__name__.lower()}", partial(self._kvectors[self.d - k], self))
+                    setattr(self, f"pseudo{cls.__name__.lower()}", self._constructor(f"pseudo{cls.__name__.lower()}", self._kvectors[self.d - k]))
 
         # Blades are not precomputed for large algebras, except for basis vectors.
         self.blades = BladeDict(algebra=self, lazy=self.large)
@@ -363,6 +363,14 @@ class Algebra:
                 cayley[eI, eJ] = '0'
         return cayley
 
+    def _constructor(self, name: str, cls: type, **grades):
+        """ The constructor of :code:`cls` by this name. Given a kernel followed by input types, it makes the Map with that kernel instead. """
+        def constructor(*args, **kwargs):
+            if len(args) > 1 and isinstance(args[1], type):
+                return map_from_kernel(self, kwargs.pop('name', name), cls, args[0], args[1:], **grades, **kwargs)
+            return cls(self, *args, **grades, **kwargs)
+        return constructor
+
     def register(self, expr=None, /, *, name=None, symbolic=False):
         """
         Register a function with the algebra to optimize its execution times. Deprecated in favor of :meth:`~kingdon.algebra.Algebra.add_operator`.
@@ -423,6 +431,8 @@ class Algebra:
             For the default :func:`~kingdon.codegen.lambdify` these are :code:`printer` and
             :code:`func_printer`, the sympy style printers used to print the expressions.
         """
+        inspect.signature(lambdifier or self.lambdifier).bind_partial(**lambdifier_kwargs)
+
         def wrap(expr, name=None, symbolic=False):
             if name is None:
                 name = expr.__name__
@@ -504,19 +514,19 @@ class Algebra:
 
     def multivector(self, *args, **kwargs) -> MultiVector:
         """ Create a new :class:`~kingdon.multivector.MultiVector`. """
-        return self.mvtype(self, *args, **kwargs)
+        return self._constructor('multivector', self.mvtype)(*args, **kwargs)
 
     def evenmv(self, *args, **kwargs) -> MultiVector:
         """ Create a new :class:`~kingdon.multivector.MultiVector` in the even subalgebra. """
         grades = tuple(filter(lambda x: x % 2 == 0, range(self.d + 1)))
-        return self.mvtype(self, *args, grades=grades, **kwargs)
+        return self._constructor('evenmv', self.mvtype, grades=grades)(*args, **kwargs)
 
     def oddmv(self, *args, **kwargs) -> MultiVector:
         """
         Create a new :class:`~kingdon.multivector.MultiVector` of odd grades.
         """
         grades = tuple(filter(lambda x: x % 2 == 1, range(self.d + 1)))
-        return self.mvtype(self, *args, grades=grades, **kwargs)
+        return self._constructor('oddmv', self.mvtype, grades=grades)(*args, **kwargs)
 
     def purevector(self, *args, grade, **kwargs) -> MultiVector:
         """

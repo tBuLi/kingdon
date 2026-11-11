@@ -152,3 +152,28 @@ Bugfix: width and height should be direct options to Algebra.graph
 3.1.1 (2026-11-04)
 ------------------
 * Added backpressure from python to javascript in the ``GraphWidget``, such that scenes that cannot keep up with the frame rate do not end up flooding the kernel, but rather cause the frame rate to drop.
+
+Unreleased
+----------
+**Features**
+
+* Operators are now Maps. You can specialize a Map for input types, curry it for argument values, compose it with other Maps, and raise it to a power. See the new documentation page on Maps.
+* Currying calculates the parts that use only the curried arguments one time, for numbers, arrays and symbols. If the curried argument enters the operation non-linearly, as ``R`` does in ``alg.sw(R)``, this makes each call cheaper.
+* ``f.ismultilinear`` tells you if a Map is multilinear. A multilinear map has a ``kernel``: its coefficients on the basis blades of its inputs.
+* You can make a Map from a kernel, for example ``alg.bivector(K, Vector, Vector)``. This gives maps that GA operations cannot easily express.
+* ``f.outermorphism`` extends a linear Map from vectors to vectors to all grades, for example ``(R >> Vector).outermorphism(B) == R >> B``. A call of ``f`` itself does not extend.
+* Operators with ``symbolic=False``, and the built-in operators of a large algebra, are Maps too. They remember a given argument until the call and calculate nothing in advance. Thus ``alg.sw(None, y)`` also works in a large algebra.
+
+**Changes**
+
+* Only parameters without a default value are arguments of an operator. Thus ``def d(a, b=2)`` takes one argument, and ``d(x, y)`` raises ``TypeError``.
+* An operator prints as its name and its arguments, for example ``gp(MultiVector, MultiVector)``.
+* ``add_operator`` with ``symbolic=False`` raises ``TypeError`` for a keyword argument it does not know, such as the old ``outermorphism=True``, because such keywords go to the lambdifier and a ``symbolic=False`` operator has none.
+
+**Fixes**
+
+* Common subexpression elimination (``cse=True``, the default) gave wrong results for some expressions, such as ``(a + b) * a`` on full multivectors. Now it gives the same results as ``cse=False``.
+* With ``cse=True``, an argument named ``t`` no longer gives wrong results, and an expression such as ``(a * s) * ~a + s * a * s`` no longer raises ``SyntaxError``.
+* With ``cse=True``, code generation no longer raises an error on a polynomial such as ``2 - 2*b2*b2``, or on some float coefficients smaller than 1.
+* A ``symbolic=False`` operator that uses a constant multivector, such as ``alg.blades.e12`` in ``a + (alg.blades.e12 | a)``, gives the correct keys and values.
+* A ``symbolic=False`` operator that calls an operator that is not yet compiled for these types no longer raises ``KeyError``.

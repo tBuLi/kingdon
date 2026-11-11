@@ -106,24 +106,10 @@ class TapeRecorder:
         return self.expr
 
     def binary_operator(self, other, operator: str):
-        operator_dict = getattr(self.algebra, operator)
-        if not isinstance(other, self.__class__):
-            # Assume scalar
-            mvs = operator_dict.make_symbolic_mvs(((self.mvtype, self.keys()), (Scalar, (0,))), (self.shape, (1,)))
-            compiled_expr = operator_dict[mvs]
-            expr = f'{compiled_expr.func.__name__}({self.expr}, ({other},))'
-        else:
-            mvs = operator_dict.make_symbolic_mvs(((self.mvtype, self.keys()), (other.mvtype, other.keys())), (self.shape, other.shape))
-            compiled_expr = operator_dict[mvs]
-            expr = f'{compiled_expr.func.__name__}({self.expr}, {other.expr})'
-        return self.__class__(algebra=self.algebra, expr=expr, mvtype=compiled_expr.mvtype, keys=compiled_expr.keys_out)
+        return getattr(self.algebra, operator)._record((self, other))
 
     def unary_operator(self, operator: str):
-        operator_dict = getattr(self.algebra, operator)
-        mv = operator_dict.make_symbolic_mvs(((self.mvtype, self.keys()),), (self.shape,))[0]
-        compiled_expr = operator_dict[mv]
-        expr = f'{compiled_expr.func.__name__}({self.expr})'
-        return self.__class__(algebra=self.algebra, expr=expr, mvtype=compiled_expr.mvtype, keys=compiled_expr.keys_out)
+        return getattr(self.algebra, operator)._record((self,))
 
     # Binary operators
     gp = __mul__ = __rmul__ = partialmethod(binary_operator, operator='gp')

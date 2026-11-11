@@ -31,6 +31,7 @@ In bullet points:
 - Agnostic to the input types: work with GA's over `numpy <https://numpy.org/>`__ arrays, `torch <https://pytorch.org/>`__ tensors, `sympy <https://www.sympy.org/>`__ expressions, etc. Any object that overloads addition, subtraction and multiplication makes for valid multivector coefficients in :code:`kingdon`.
 - Automatic broadcasting, such that transformations can be applied to e.g. point-clouds.
 - Compatible with `einops <https://einops.rocks/>`__ if you :code:`import kingdon.einops_backend` before you do your einops magic.
+- Operators are Maps: you can specialize them for types, curry them, compose them, and get their kernel. Currying makes calls faster if the curried argument enters non-linearly, as :code:`R` does in :code:`R >> x`.
 - Compatible with `numba <https://numba.pydata.org/>`__ and other JIT compilers to speed-up numerical computations.
 
 Teahouse Menu
@@ -100,6 +101,7 @@ A small selection of our items:
    installation
    usage
    arrays
+   maps
    types
    workings
    examples/index
