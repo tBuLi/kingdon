@@ -48,3 +48,14 @@ def test_joined_argument_names_that_spell_a_keyword_compile():
 
     a, s = sample(alg.multivector), sample(alg.multivector)
     assert same(op(a, s), (a * s) * ~a + (s * a * s))
+
+
+def test_float_coefficients_smaller_than_one_compile():
+    alg = Algebra(2)
+
+    @alg.add_operator(symbolic=True)
+    def op(a, b):
+        return 0.3 * (a + b) * (a + b) + 0.3 * a
+
+    a, b = sample(alg.multivector), sample(alg.multivector)
+    assert same(op(a, b), 0.3 * (a + b) * (a + b) + 0.3 * a)

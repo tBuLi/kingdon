@@ -4,7 +4,7 @@ import sympy
 
 from kingdon import Algebra, Vector
 
-from .maps_helpers import same, sample, fails_loudly
+from .maps_helpers import same, sample
 
 
 def product(a, b):
@@ -28,15 +28,6 @@ def test_partial_application_remembers_an_argument_until_the_call(alg_and_map):
     x, y = sample(alg.vector), sample(alg.vector)
     assert same(f(x)(y), x * y)
     assert same(f(None, y)(x), x * y)
-
-
-def test_partial_application_as_an_operand_fails_loudly(alg_and_map):
-    alg, f = alg_and_map
-    x, y = sample(alg.vector), sample(alg.vector)
-    p = f(x)
-    for use in (lambda: alg.gp(p, y), lambda: y * p, lambda: p * y):
-        with fails_loudly():
-            use()
 
 
 def test_partial_application_keeps_the_other_arguments_open_in_order():

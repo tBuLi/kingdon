@@ -1,0 +1,249 @@
+# Multilinear Maps
+
+This document describes how maps work in kingdon, in particular multilinear maps (a.k.a. extensors).
+The user documentation is `docs/maps.rst`.
+
+## Map from GA operations
+
+Maps are created with the existing ``add_operator`` syntax.
+Kingdon generates the code of an operator the first time it is called with given input types, and leaves out every term that is identically zero, so the generated code of a linear map is in effect a sparse matrix.
+
+A simple first multilinear map might look like this:
+```py
+>>> from kingdon import Algebra, Vector, Bivector
+>>> alg = Algebra(2)
+>>> @alg.add_operator(symbolic=True)
+... def f(a, b, c):
+...     return a * b * c
+```
+Printing this gives
+```py
+>>> f
+f(MultiVector, MultiVector, MultiVector)
+```
+Arguments without a typehint are ``MultiVector``.
+
+### Specialization
+Calling a map with types instead of instances gives a specialization, which accepts those types and their subclasses:
+```py
+>>> m = f(Vector, Vector, Bivector)
+>>> m
+f(Vector, Vector, Bivector)
+```
+
+``m(x, y, z)`` and ``f(x, y, z)`` run the same generated code, because ``m`` shares the compile cache of ``f``, and ``f(Vector, Vector, Bivector)`` always returns the same ``m``.
+Only ``f`` is in the operator registry; a specialization is a view of it.
+
+### Currying
+
+Calling a map with an instance curries it. ``None`` skips an argument.
+```py
+>>> x = alg.vector(name='x')
+>>> g = f(x)
+>>> h = f(None, x)
+```
+
+```py
+>>> g
+f(a, MultiVector, MultiVector)
+>>> h
+f(MultiVector, b, MultiVector)
+```
+An open argument prints as its type, and a curried argument as a name for its position (``a``, ``b``, ...), since the map cannot know what the value was called.
+
+After currying, ``g`` and ``h`` are equivalent to the following:
+```py
+x = alg.vector(name='x')
+
+@alg.add_operator(symbolic=True)
+def g(b, c):
+    return x * b * c
+
+@alg.add_operator(symbolic=True)
+def h(a, c):
+    return a * x * c
+```
+Kingdon keeps ``x`` symbolic and splits the result in two: the parts that use only ``x`` are calculated once, and the parts that use the remaining arguments are calculated in every call.
+This works with any symbol class selected through ``codegen_symbolcls``.
+For a rotation ``R = r + s e12`` in ``Algebra(2)``, the generated code of ``alg.sw(R)`` reads ``e1: K0*y2 + K1*y1`` and ``e2: K1*y2 - K0*y1``, where the curried coefficients ``K0`` and ``K1`` are calculated once.
+This is only faster when ``x`` enters the operation non-linearly, as the ``R`` in ``R >> y`` does.
+For ``x * y`` there is nothing to calculate in advance.
+
+The code is compiled once per type of ``x``, not per value, so currying ``f`` with many different vectors, such as ``[f(x) for x in xs]``, compiles only once; each new ``x`` only calculates its own coefficients.
+The values of ``x`` may be numbers, arrays or symbols.
+``g`` stores a copy of ``x``, so changing ``x`` afterwards does not change ``g``; curry again to use the new value.
+An operator with ``symbolic=False`` cannot be split, so ``f(x)`` only stores ``x`` and passes it on when the result is called; nothing is calculated in advance.
+With either ``symbolic=True`` or ``symbolic=False``, the result follows the Map API.
+
+### Checking for linearity
+Because maps are compiled symbolically, kingdon can check linearity from the degree of each symbol in the result.
+This is ``f.ismultilinear``. It is computed the first time you access it and then cached.
+For a curried map it checks linearity only in the arguments that are still open, so ``alg.sw(R).ismultilinear`` is ``True`` even though ``R`` enters quadratically.
+The curried values are replaced by symbols for this check, so the answer does not depend on the particular value: ``alg.add(x)`` is not linear, even when ``x`` happens to be zero.
+```py
+>>> f.ismultilinear
+True
+>>> alg.add.ismultilinear
+False
+```
+
+### Kernel of a Map
+``f.kernel`` holds the coefficient of the map for every combination of input basis blades.
+It is computed the first time you access it, and covers every blade of each input type, not just the keys of a particular instance.
+It is a multivector of the output type, with one axis per input:
+
+```py
+>>> f.kernel.shape
+MultiVector[(4, 4, 4)]
+>>> m.kernel.shape
+Bireflection[(2, 2, 1)]
+```
+
+A curried map only has axes for its open arguments:
+
+```py
+>>> g.kernel.shape
+MultiVector[(4, 4)]
+```
+
+### Coefficient type agnostic currying
+
+Currying is coefficient type agnostic, just like the rest of Kingdon: the same ``M = alg.sw(R)`` works with SymPy expressions, Python floats and NumPy arrays, to name but a few.
+Here are three examples in 2DVGA. The kernels are displayed as matrices, with trigonometric expressions simplified and floating-point roundoff omitted. The first uses the full basis ``(1, e1, e2, e12)``.
+The middle block is the familiar rotation matrix; scalars and bivectors are unchanged.
+
+First, a symbolic rotor:
+
+```py
+>>> import sympy as sp
+>>> alg = Algebra(2)
+>>> theta = sp.symbols('theta', real=True)
+>>> R = alg.bireflection([sp.cos(theta / 2), -sp.sin(theta / 2)])
+>>> M = alg.sw(R)
+>>> print(M.shape)
+MultiVector[()]
+>>> print(M.kernel)
+[[1,          0,           0, 0],
+ [0, cos(theta), -sin(theta), 0],
+ [0, sin(theta),  cos(theta), 0],
+ [0,          0,           0, 1]]
+```
+
+Specializing to ``Vector`` with ``R >> Vector`` gives just the familiar 2×2 block in the basis ``(e1, e2)``:
+
+```py
+>>> M = R >> Vector
+>>> print(M.shape)
+Vector[()]
+>>> print(M.kernel)
+[[cos(theta), -sin(theta)],
+ [sin(theta),  cos(theta)]]
+```
+
+Next, a rotor with Python float coefficients:
+
+```py
+>>> R = alg.bireflection([0.6, -0.8])
+>>> M = R >> Vector
+>>> print(M.shape)
+Vector[()]
+>>> print(M.kernel)
+[[-0.28, -0.96],
+ [ 0.96, -0.28]]
+```
+
+Finally, a NumPy cloud of three rotors, for rotations through 0, 90 and 180 degrees:
+
+```py
+>>> import numpy as np
+>>> R = alg.bireflection(np.array([
+...     [1.,  np.sqrt(0.5),  0.],
+...     [0., -np.sqrt(0.5), -1.],
+... ]))
+>>> R.shape
+Bireflection[(3,)]
+>>> M = R >> Vector
+>>> print(M.shape)
+Vector[(3,)]
+>>> print(M.kernel)
+[
+ [[1, 0],
+  [0, 1]],
+
+ [[0, -1],
+  [1,  0]],
+
+ [[-1,  0],
+  [ 0, -1]]
+]
+```
+
+The last kernel is shown as a list of three matrices; its actual ``M.kernel.values()`` array has shape ``(2, 2, 3)``, with the batch axis last.
+
+### Maps can be composed
+
+```py
+>>> R = alg.bireflection(name='R')
+>>> f_rotated = R >> f
+>>> f_rotated
+sw(a, f(MultiVector, MultiVector, MultiVector))
+```
+A binary operator or a map applied to maps gives a map.
+Each operand brings its own open arguments, so ``f * g`` is ``(a, b) -> f(a) * g(b)``, except for ``f + g`` and ``f - g``, which share them.
+See the developer guide in ``docs/workings.rst``.
+A power ``f ** n`` is repeated application, and ``f ** 0`` is the identity.
+
+### Maps have a shape
+Currying with arrays gives a map whose shape is the broadcast of the shapes of its curried arguments:
+```py
+>>> import numpy as np
+>>> x = alg.vector(np.zeros((2, 10)))
+>>> g = f(x)
+>>> h = f(None, x)
+>>> g.shape
+MultiVector[(10,)]
+>>> h.shape
+MultiVector[(10,)]
+```
+
+## Creating a Map from a kernel
+
+A map can also be created from a kernel instead of a function, which allows maps that cannot be written in terms of GA operations.
+
+Pass the kernel to the constructor of the output type, followed by the input types:
+```py
+>>> K = np.array([[[0., 1.], [-1., 0.]]])
+>>> n = alg.bivector(K, Vector, Vector, name='n')
+```
+The kernel has the shape of the output layout, followed by the layouts of the inputs.
+```py
+>>> n
+n(Vector, Vector) -> Bivector
+```
+Kingdon treats the kernel entries as values, so zero entries are not eliminated during compilation. Use GA expressions to obtain structural sparsity.
+
+## Outermorphism
+
+A linear map ``f: Vector -> Vector`` can be extended to other grades, through its outermorphism: ``f(a ^ b) == f(a) ^ f(b)``.
+The outermorphism of ``f`` is constructed by calling ``f.outermorphism``, which is a new map ``outermorphism(f): MultiVector -> MultiVector``.
+This is the opposite of a specialization: the map is generalized to more types instead of fewer.
+If the map is not linear, or does not return a vector, calling ``f.outermorphism`` raises ``TypeError``.
+```py
+>>> M = np.array([[1., 2.], [0., 1.]])
+>>> S = alg.vector(M, Vector, name='S')
+>>> S.outermorphism(alg.pss) == np.linalg.det(M) * alg.pss
+True
+```
+This means the shear transformation ``S`` can be applied to an arbitrary multivector ``X`` as ``S.outermorphism(X)``, which is extremely powerful.
+Note however that to rotate a bivector ``B``, ``R >> B`` is still the prefered way, since it compiles faster and reads cleaner than ``(R >> Vector).outermorphism(B)``.
+
+## Future Roadmap: Maps as Homomorphisms
+
+(Is homomorphism the right term?)
+```py
+vga3 = Algebra(3)
+cga3 = Algebra(4, 1)
+def up(x: vga3.Vector) -> cga3.Vector:
+    return cga3.vector(...)
+```
+The typehint can also be extracted automatically.

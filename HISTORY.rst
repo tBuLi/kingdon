@@ -165,42 +165,27 @@ Bugfix: width and height should be direct options to Algebra.graph
 ------------------
 * Added backpressure from python to javascript in the ``GraphWidget``, such that scenes that cannot keep up with the frame rate do not end up flooding the kernel, but rather cause the frame rate to drop.
 
-3.2.0 (2026-11-15)
-------------------
+Unreleased
+----------
 **Features**
 
-* A type can now be made of several multivectors, by subscripting the type it is made of: ``class LineSegment(Point[2]): pass`` is a line segment made of two points, and ``class PolyLine(Point[None]): pass`` takes any number of them. Such a type keeps its identity through operators, so ``motor >> segment`` is a ``LineSegment`` again. The two points are not part of the shape of a line segment: a single one has shape ``()``. Use ``segment.asmvtype(Point)`` to get at the points, and ``points.asmvtype(LineSegment)`` to go back. See the "Types made of several multivectors" section of the docs.
-* A type and the types that are made of it share their generated code, so a ``LineSegment`` does not compile again what was already compiled for a ``Point``.
-* Subscripting a type, e.g. ``MultiVector[10]``, now gives a ``Shape`` instead of a ``(MultiVector, 10)`` tuple. This is the same object that ``mv.shape`` returns, and it serves both as typehint in ``Algebra.add_operator`` and as base class. Existing typehints keep working.
-* ``asmvtype`` can now cast between two types that have the same layout.
-
-**Documentation**
-
-* The docs have moved to the Shibuya theme, with a page per module in the API reference, a separate operators page, and a videos page (thanks @arsenovic).
-
-3.3.0 (2026-11-24)
-------------------
-**Features**
-
-* ``exp`` works on bivectors over arrays whose arrays implement ``__array_namespace__`` of the array API standard, such as numpy and jax arrays; for others, such as torch tensors, provide the helper functions explicitely. Each element in the mv array gets the right formula, whether it squares to a negative number (rotation), a positive one (boost, dilation) or zero (translation), so one batch can mix them. The dtype is kept, real or complex, and gradients are finite at zero and at large angles.
-* New ``log`` method, the principal logarithm of a simple rotor, for python numbers, arrays and sympy expressions. Like ``exp(cosh=, sinhc=, sqrt=)``, ``log(atanh=, sqrt=)`` takes user-provided functions.
-* ``exp`` and ``log`` never branch on the values of the coefficients, so array libraries can trace them to compile them or map them over a batch.
-* ``x.pss`` gives the pseudoscalar coefficient of ``x`` in any dimension (#64).
-* ``==`` works for multivectors with array coefficients and returns a single ``bool``. Multivectors are compared blade by blade: a blade missing on one side counts as zero, and the fixed values of a type count as coefficients, so multivectors of different types can be equal.
+* Operators are now Maps. You can specialize a Map for input types, curry it for argument values, compose it with other Maps, and raise it to a power. See the new documentation page on Maps.
+* Currying calculates the parts that use only the curried arguments one time, for numbers, arrays and symbols. If the curried argument enters the operation non-linearly, as ``R`` does in ``alg.sw(R)``, this makes each call cheaper.
+* ``f.ismultilinear`` tells you if a Map is multilinear. A multilinear map has a ``kernel``: its coefficients on the basis blades of its inputs.
+* You can make a Map from a kernel, for example ``alg.bivector(K, Vector, Vector)``. This gives maps that GA operations cannot easily express.
+* ``f.outermorphism`` extends a linear Map from vectors to vectors to all grades, for example ``(R >> Vector).outermorphism(B) == R >> B``. A call of ``f`` itself does not extend.
+* Operators with ``symbolic=False``, and the built-in operators of a large algebra, are Maps too. They remember a given argument until the call and calculate nothing in advance. Thus ``alg.sw(None, y)`` also works in a large algebra.
 
 **Changes**
 
-* An empty multivector now equals ``alg.scalar(e=0)``, and e.g. ``pga.multivector(e21=-1) == pga.blades.e12``.
-* The shape of a multivector broadcasts the shapes of its coefficients, so a python number next to arrays takes their shape. Coefficients with incompatible shapes raise a ``ValueError`` instead of giving the shape ``()``.
-* ``kingdon.powers`` is renamed to ``kingdon.reductions``, since it now also holds ``tree_sum``. Importing ``kingdon.powers`` still works, but raises a ``FutureWarning``.
+* Only parameters without a default value are arguments of an operator. Thus ``def d(a, b=2)`` takes one argument, and ``d(x, y)`` raises ``TypeError``.
+* An operator prints as its name and its arguments, for example ``gp(MultiVector, MultiVector)``.
+* ``add_operator`` with ``symbolic=False`` raises ``TypeError`` for a keyword argument it does not know, such as the old ``outermorphism=True``, because such keywords go to the lambdifier and a ``symbolic=False`` operator has none.
 
-**Bugfixes**
+**Fixes**
 
-* Codegen no longer builds sums by adding terms one at a time to a growing total, which is quadratic in the number of terms, but pairwise with the new ``kingdon.reductions.tree_sum``. This applies to multiplying polynomials, to the products of multivectors and to common subexpression elimination, so e.g. division in a 5D ``full_layout`` algebra compiles in seconds instead of running forever (#94).
-
-3.3.1 (2026-11-25)
-------------------
-
-**Bugfixes**
-
-* Multivectors are now hashable. Treat this as an unsafe_hash: hashed multivectors are assumed immutable, but that is not enforced. (``3.3.0`` forgot to pack this feature.)
+* Common subexpression elimination (``cse=True``, the default) gave wrong results for some expressions, such as ``(a + b) * a`` on full multivectors. Now it gives the same results as ``cse=False``.
+* With ``cse=True``, an argument named ``t`` no longer gives wrong results, and an expression such as ``(a * s) * ~a + s * a * s`` no longer raises ``SyntaxError``.
+* With ``cse=True``, code generation no longer raises an error on a polynomial such as ``2 - 2*b2*b2``, or on some float coefficients smaller than 1.
+* A ``symbolic=False`` operator that uses a constant multivector, such as ``alg.blades.e12`` in ``a + (alg.blades.e12 | a)``, gives the correct keys and values.
+* A ``symbolic=False`` operator that calls an operator that is not yet compiled for these types no longer raises ``KeyError``.

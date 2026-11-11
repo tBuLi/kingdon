@@ -237,6 +237,9 @@ Operators
 
 .. include:: _operators.rst.inc
 
+Each of these operators is also a Map, which you can specialize for types, curry and compose.
+See :doc:`maps`.
+
 
 Graphing using :code:`ganja.js`
 -------------------------------
