@@ -24,12 +24,15 @@ f(MultiVector, MultiVector, MultiVector)
 Arguments without a typehint are ``MultiVector``.
 
 ### Specialization
-Calling a map with types instead of instances gives a specialization, which accepts those types and their subclasses:
+Calling a map with types instead of instances gives a specialization:
 ```py
 >>> m = f(Vector, Vector, Bivector)
 >>> m
 f(Vector, Vector, Bivector)
 ```
+A specialization exists to say which input layouts the kernel of the map is for.
+It is a description, not a check: ``m`` still works on any multivector, just as a type hint in Python does not stop you from passing something else.
+The same holds for type hints on the function, and for ``R >> Vector``.
 
 ``m(x, y, z)`` and ``f(x, y, z)`` run the same generated code, because ``m`` shares the compile cache of ``f``, and ``f(Vector, Vector, Bivector)`` always returns the same ``m``.
 Only ``f`` is in the operator registry; a specialization is a view of it.
@@ -80,6 +83,8 @@ Because maps are compiled symbolically, kingdon can check linearity from the deg
 This is ``f.ismultilinear``. It is computed the first time you access it and then cached.
 For a curried map it checks linearity only in the arguments that are still open, so ``alg.sw(R).ismultilinear`` is ``True`` even though ``R`` enters quadratically.
 The curried values are replaced by symbols for this check, so the answer does not depend on the particular value: ``alg.add(x)`` is not linear, even when ``x`` happens to be zero.
+The fixed components of the declared types stay fixed in this check, and a fixed component counts as the one factor of its argument. So in 2DPGA ``pga.div(Point, Point)`` is multilinear: the denominator of ``p / q`` is the fixed component of ``q``, which is ``1``.
+For a type with a fixed component, multilinear therefore means multilinear in homogeneous coordinates: in the whole layout, which is affine in the free components. ``pga.add(Point, Point)`` is multilinear too, since on points ``p + q`` equals the bilinear ``q12*p + p12*q``, while ``pga.add`` and ``pga.add(Vector, Vector)`` are not.
 ```py
 >>> f.ismultilinear
 True
@@ -90,6 +95,8 @@ False
 ### Kernel of a Map
 ``f.kernel`` holds the coefficient of the map for every combination of input basis blades.
 It is computed the first time you access it, and covers every blade of each input type, not just the keys of a particular instance.
+An input axis includes the fixed components of its type, and a term without a coefficient of some input belongs to the fixed component of that input.
+If ``f.ismultilinear`` is ``False``, ``f.kernel`` raises ``TypeError``. So ``a * b + c`` has no kernel.
 It is a multivector of the output type, with one axis per input:
 
 ```py
@@ -210,27 +217,62 @@ MultiVector[(10,)]
 
 A map can also be created from a kernel instead of a function, which allows maps that cannot be written in terms of GA operations.
 
-Pass the kernel to the constructor of the output type, followed by the input types:
+A kernel is a multivector of the output type, whose values have one axis per input.
+Calling that multivector with the input types gives the map:
 ```py
->>> K = np.array([[[0., 1.], [-1., 0.]]])
->>> n = alg.bivector(K, Vector, Vector, name='n')
-```
-The kernel has the shape of the output layout, followed by the layouts of the inputs.
-```py
+>>> K = alg.bivector(np.array([[[0., 1.], [-1., 0.]]]))
+>>> n = K(Vector, Vector)
 >>> n
-n(Vector, Vector) -> Bivector
+kernel(Vector, Vector) -> Bivector
+```
+The output type and the output blades are those of ``K``, so a kernel with only some blades of its type is made with ``keys=``, as any other multivector.
+Each input axis follows the layout of its input type, and any further axes are the shape of the map.
+Kingdon does not look at the shape of the values, so a kernel that does not match its input types fails when the map is called.
+
+This is the inverse of ``f.kernel``, so the kernel of a map gives the same map again:
+```py
+>>> m = alg.gp(Vector, Vector)
+>>> m2 = m.kernel(Vector, Vector)
 ```
 Kingdon treats the kernel entries as values, so zero entries are not eliminated during compilation. Use GA expressions to obtain structural sparsity.
+
+### Contraction
+
+Calling a kernel with multivectors instead of types contracts them against its axes.
+Any multivector whose values have an axis can be called this way.
+```py
+>>> a, b = alg.vector([1., 2.]), alg.vector([3., 5.])
+>>> K(a, b) == a ^ b
+True
+```
+In einsum notation ``K(a, b)`` is ``ij,i,j->``. The key identity is
+```py
+K(a, b) == K(type(a), type(b))(a, b)
+```
+so an axis follows the layout of the type of its argument, fixed components included, and a sparse argument uses the entries of its keys.
+
+A type leaves its axis open, which gives a map again. The contracted axes are summed away first, so ``K(Vector, b)`` is ``ij,j->i``: the map whose kernel is ``K`` contracted with ``b``.
+```py
+>>> K(Vector, b)(a) == K(a, b)
+True
+```
+With fewer arguments than axes, the remaining axes stay on the result, which is therefore a kernel itself:
+```py
+>>> K(a)(b) == K(a, b)
+True
+```
+Kingdon does not look at the shape of ``K``, so it cannot know that an argument is missing; to get a map instead, name the open axis by its type, as in ``K(a, Vector)``.
+For the same reason nothing checks that the axes fit the arguments.
 
 ## Outermorphism
 
 A linear map ``f: Vector -> Vector`` can be extended to other grades, through its outermorphism: ``f(a ^ b) == f(a) ^ f(b)``.
 The outermorphism of ``f`` is constructed by calling ``f.outermorphism``, which is a new map ``outermorphism(f): MultiVector -> MultiVector``.
 This is the opposite of a specialization: the map is generalized to more types instead of fewer.
-If the map is not linear, or does not return a vector, calling ``f.outermorphism`` raises ``TypeError``.
+The outermorphism is the one place where kingdon enforces a type: if the open argument of ``f`` is not declared ``Vector``, if ``f.ismultilinear`` is ``False``, or if ``f`` does not return a vector, ``f.outermorphism`` raises ``TypeError``.
 ```py
 >>> M = np.array([[1., 2.], [0., 1.]])
->>> S = alg.vector(M, Vector, name='S')
+>>> S = alg.vector(M)(Vector)
 >>> S.outermorphism(alg.pss) == np.linalg.det(M) * alg.pss
 True
 ```

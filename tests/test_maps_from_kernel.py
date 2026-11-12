@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import sympy
 
-from kingdon import Algebra, Bivector, MultiVector, Point, Vector
+from kingdon import Algebra, Bivector, MultiVector, Point, Translation, Vector
 
 from .maps_helpers import same, sample
 
@@ -131,3 +131,25 @@ def test_values_with_positional_keys_keep_working(vga3d):
     """ No existing test passes `keys` positionally, and the kernel constructor changes that slot. """
     a = vga3d.multivector([1., 2.], ('e1', 'e23'))
     assert a.e1 == 1. and a.e23 == 2.
+
+
+def test_calling_a_kernel_with_multivectors_contracts_them(alg):
+    K = alg.bivector(K2)
+    a, b = sample(alg.vector), sample(alg.vector)
+    assert same(K(a, b), K(type(a), type(b))(a, b))
+    assert np.allclose(K(a, b).e12, np.einsum('oij,i,j->o', K2, a.values(), b.values())[0])
+    assert same(K(Vector, b)(a), K(a, b))
+    assert same(K(a)(b), K(a, b))
+
+
+def test_kernel_of_a_quotient_of_points_contracts_to_a_translation():
+    """ A Point has a fixed component, so `p / q` has no denominator and is linear in both. """
+    pga2d = Algebra.fromname('2DPGA')
+    m = pga2d.div(Point, Point)
+    K = m.kernel
+    p, q = sample(pga2d.point), sample(pga2d.point)
+    assert m.ismultilinear is True
+    assert type(K) is Translation
+    assert type(K(p, q)) is Translation
+    assert same(K(p, q), p / q)
+    assert same(K(p, q), K(type(p), type(q))(p, q))

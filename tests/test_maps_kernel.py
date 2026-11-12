@@ -207,3 +207,12 @@ def test_curried_map_in_a_large_algebra_keeps_its_kernel():
     k = product(x).kernel
     assert k.shape == (128,)
     assert same(k[3], x * basis(alg, alg.multivector)[3])
+
+
+def test_ismultilinear_is_in_homogeneous_coordinates_for_types_with_a_fixed_component():
+    """ A fixed component counts as the one factor of its argument, so what is affine in the free components of a Point is linear in its layout. """
+    pga2d = Algebra.fromname('2DPGA')
+    for m in (pga2d.gp, pga2d.div, pga2d.add, pga2d.sub):
+        assert m(Point, Point).ismultilinear is True
+    assert pga2d.add.ismultilinear is False
+    assert pga2d.add(Vector, Vector).ismultilinear is False
