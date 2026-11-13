@@ -2,13 +2,13 @@ from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 from functools import cached_property, partialmethod
 import re
-from kingdon.multivector import Scalar, MultiVector, MultiVectorType
+from kingdon.multivector import BinaryOperators, Scalar, MultiVector, MultiVectorType
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
 
 @dataclass(init=False)
-class TapeRecorder:
+class TapeRecorder(BinaryOperators):
     #TODO: Create common baseclass for TapeRecorder and Multivector?
     algebra: "Algebra"
     expr: str
@@ -105,28 +105,8 @@ class TapeRecorder:
     def __str__(self):
         return self.expr
 
-    def binary_operator(self, other, operator: str):
-        return getattr(self.algebra, operator)._record((self, other))
-
     def unary_operator(self, operator: str):
-        return getattr(self.algebra, operator)._record((self,))
-
-    # Binary operators
-    gp = __mul__ = __rmul__ = partialmethod(binary_operator, operator='gp')
-    sw = __rshift__ = partialmethod(binary_operator, operator='sw')
-    cp = partialmethod(binary_operator, operator='cp')
-    acp = partialmethod(binary_operator, operator='acp')
-    ip = __or__ = partialmethod(binary_operator, operator='ip')
-    sp = partialmethod(binary_operator, operator='sp')
-    lc = partialmethod(binary_operator, operator='lc')
-    rc = partialmethod(binary_operator, operator='rc')
-    op = __xor__ = __rxor__ = partialmethod(binary_operator, operator='op')
-    rp = __and__ = partialmethod(binary_operator, operator='rp')
-    proj = __matmul__ = partialmethod(binary_operator, operator='proj')
-    add = __add__ = __radd__ = partialmethod(binary_operator, operator='add')
-    sub = __sub__ = partialmethod(binary_operator, operator='sub')
-    def __rsub__(self, other): return other + (-self)
-    __truediv__ = div = partialmethod(binary_operator, operator='div')
+        return getattr(self.algebra, operator)(self)
 
     def __pow__(self, power, modulo=None):
         if power == 0:
