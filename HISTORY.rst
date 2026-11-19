@@ -159,16 +159,18 @@ Unreleased
 
 * Operators are now Maps. You can specialize a Map for input types, curry it for argument values, compose it with other Maps, and raise it to a power. See the new documentation page on Maps.
 * Currying calculates the parts that use only the curried arguments one time, for numbers, arrays and symbols. If the curried argument enters the operation non-linearly, as ``R`` does in ``alg.sw(R)``, this makes each call cheaper.
-* ``f.ismultilinear`` tells you if a Map is multilinear. A multilinear map has a ``kernel``: its coefficients on the basis blades of its inputs.
-* You can make a Map from a kernel, for example ``alg.bivector(K, Vector, Vector)``. This gives maps that GA operations cannot easily express.
+* A multilinear map has a ``kernel``: its coefficients on the basis blades of its inputs. On any other Map the kernel raises a ``TypeError``. For a type with a fixed component, such as ``Point``, multilinear means multilinear in homogeneous coordinates.
+* A specialization and a type hint describe the arguments of a Map and do not check them.
+* You can make a Map from a kernel, for example ``alg.bivector(K)(Vector, Vector)``. This gives maps that GA operations cannot easily express. A multivector called with multivectors contracts them with its axes, so ``K(a, b) == K(Vector, Vector)(a, b)``.
 * ``f.outermorphism`` extends a linear Map from vectors to vectors to all grades, for example ``(R >> Vector).outermorphism(B) == R >> B``. A call of ``f`` itself does not extend.
+* ``add_operator(shares=True)`` makes an operator whose Map operands share their open arguments, as ``add`` and ``sub`` do.
 * Operators with ``symbolic=False``, and the built-in operators of a large algebra, are Maps too. They remember a given argument until the call and calculate nothing in advance. Thus ``alg.sw(None, y)`` also works in a large algebra.
 
 **Changes**
 
-* Only parameters without a default value are arguments of an operator. Thus ``def d(a, b=2)`` takes one argument, and ``d(x, y)`` raises ``TypeError``.
+* Breaking: only parameters without a default value are arguments of an operator. Thus ``def d(a, b=2)`` takes one argument, and ``d(x, y)`` raises ``TypeError``.
 * An operator prints as its name and its arguments, for example ``gp(MultiVector, MultiVector)``.
-* ``add_operator`` with ``symbolic=False`` raises ``TypeError`` for a keyword argument it does not know, such as the old ``outermorphism=True``, because such keywords go to the lambdifier and a ``symbolic=False`` operator has none.
+* Breaking: ``add_operator`` with ``symbolic=False`` raises ``TypeError`` for a keyword argument it does not know, such as the old ``outermorphism=True``, because such keywords go to the lambdifier and a ``symbolic=False`` operator has none.
 
 **Fixes**
 

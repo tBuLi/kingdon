@@ -30,8 +30,7 @@ def test_symbolic_curried_rotation_has_a_symbolic_kernel(alg):
     K = M.kernel
 
     assert repr(M.shape) == 'Vector[()]'
-    assert K.values().shape == (2, 2)
-    assert all(isinstance(value, sp.Expr) for value in K.values().flat)
+    assert K.shape == (2,)
 
     for i, blade in enumerate(('e1', 'e2')):
         v = alg.vector(**{blade: 1})
@@ -54,7 +53,7 @@ def test_curried_rotation_kernel_is_coefficient_type_agnostic(alg, kind):
     batch = (3,) if kind == 'numpy' else ()
 
     assert repr(M.shape) == f'Vector[{batch}]'
-    assert K.values().shape == (2, 2, *batch)
+    assert K.shape == (2, *batch)
     for i, blade in enumerate(('e1', 'e2')):
         v = alg.vector(**{blade: 1})
         expected = R >> v

@@ -30,3 +30,16 @@ def _close(u, v):
 def same(a, b):
     """ True if `a` and `b` have the same coefficient on every blade, whichever keys and type they hold it under. """
     return all(_close(getattr(a, blade), getattr(b, blade)) for blade in a.algebra.canon2bin)
+
+
+def ismultilinear(m) -> bool:
+    """
+    Whether a Map has a kernel, which only a multilinear map has.
+    """
+    try:
+        m.kernel
+    except TypeError as error:
+        if 'not multilinear' not in str(error):
+            raise
+        return False
+    return True

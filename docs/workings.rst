@@ -77,31 +77,70 @@ Orientation is a property of the *basis*, set with the :code:`basis` argument of
 Map internals
 -------------
 
-Every operator is an :class:`~kingdon.operator_dict.OperatorDict`, which the user docs call a Map, see :doc:`maps`.
-Two design decisions are not obvious from the code.
+Every operator is a :class:`~kingdon.operator_dict.Map`, see :doc:`maps`.
+A Map has an operator dict, :class:`~kingdon.operator_dict.OperatorDict`.
+A Map also has one entry for each argument of the Python function that defines the Map: the declared type of an open argument, or the value of a curried argument.
+
+The operator dict holds the Python function that defines the Map.
+The operator dict also keeps the generated code for each set of input types and keys.
+A Map and its specializations share one operator dict, and thus share the generated code.
+The code generator of the operator dict, :code:`code_generator`, makes the code.
+There are three code generators:
+
+- :func:`~kingdon.operator_dict.compile_symbolic` compiles a symbolic pass. This is the default code generator.
+- :func:`~kingdon.operator_dict.compile_recorded` compiles a record of the operators that the defining Python function calls.
+- :func:`~kingdon.operator_dict.call_directly` is for a large algebra. This code generator calls the defining Python function on the multivectors, and compiles nothing.
+
+Two design decisions are not clear from the code.
 
 Currying calculates coefficients, not literals
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:code:`g = f(x)` does not write the values of :code:`x` into the generated code.
-Arrays and symbols cannot be literals, and every new :code:`x` would need a new compile.
-Instead, code generation keeps :code:`x` symbolic and :func:`~kingdon.codegen.split` divides the result in two functions:
-one calculates the curried coefficients :code:`K0, K1, ...` from :code:`x`, the other takes them and the open arguments.
-Both are compiled once per set of types and keys and kept on the Map that :code:`g` was derived from, so :code:`f(x)` in a loop only calculates coefficients.
-The same holds for everything else that does not depend on the curried values, such as compositions and :code:`ismultilinear`.
+Currying :code:`g = f(x)` does not write the values of :code:`x` into the generated code, for two reasons:
 
-The consequence is that only structural zeros fold away, which follow from the algebra and the types or keys.
-A curried value that happens to be zero does not make the code sparser.
+- Arrays and symbols cannot be literals in code.
+- Each new :code:`x` would need a new compile.
 
-A Map without a symbolic compile has nothing to split.
-It binds the curried values themselves onto its code, and is otherwise the same Map.
+Kingdon keeps :code:`x` symbolic instead.
+:func:`~kingdon.codegen.factor_out_coefficients` then divides the result of the symbolic pass into two functions:
+
+- The first function calculates the curried coefficients :code:`K0, K1, ...` from the values of :code:`x`.
+- The second function takes the curried coefficients and the open arguments, and calculates the output.
+
+The operator dict keeps one :class:`~kingdon.operator_dict.CurryingCache` for each set of input types and keys.
+The currying cache holds the symbolic pass, and the two functions for each choice of curried arguments.
+Thus, :code:`f(x)` in a loop only calculates the curried coefficients, and compiles nothing.
+
+The kernel uses the same symbolic pass, for the whole layout of the declared types.
+:func:`~kingdon.codegen.kernel_entries` finds the position of each curried coefficient in the kernel from the symbols that the curried coefficient multiplies.
+This symbolic pass always uses kingdon's own symbols.
+Thus, every multilinear map has a kernel, with each of the three code generators.
+
+Only zeros that follow from the algebra and from the input types and keys disappear from the generated code.
+A curried value that is zero by chance does not make the generated code shorter.
+
+With the recording code generator or the direct code generator, currying does not factor the symbolic pass.
+Currying is then a partial application: the Map keeps the curried values, and gives the curried values to the generated code at each call.
+In all other respects, the Map is the same.
 
 Map operands bring their own arguments, except in a sum
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In a composition each Map operand brings its own open arguments, so :code:`f * g` is :code:`(a, b) -> f(a) * g(b)`.
-The exception is :code:`add` and :code:`sub` of two Maps, which share them, so :code:`f + g` is :code:`(a) -> f(a) + g(a)`.
-This asymmetry keeps multilinear maps multilinear: a shared :code:`f * g` would be quadratic and a separate :code:`f + g` would behave like :code:`a + b`, and neither has a kernel.
+In a composition, each Map operand brings its own open arguments.
+Thus, :code:`f * g` is :code:`(a, b) -> f(a) * g(b)`.
+
+The exception is :code:`add` and :code:`sub` of two Maps.
+In a sum or a difference, the two Maps share their open arguments.
+Thus, :code:`f + g` is :code:`(a) -> f(a) + g(a)`.
+An operator declares this behaviour with :code:`shares`, in the field of the operator on the algebra or as a parameter of :code:`add_operator`.
+
+This asymmetry keeps multilinear maps multilinear:
+
+- If :code:`f * g` shared the open arguments, :code:`f * g` would be quadratic.
+- If :code:`f + g` did not share the open arguments, :code:`f + g` would be like :code:`a + b`, which is not multilinear.
+
+In both cases, the result would have no kernel.
 
 A unary operation on a Map, such as :code:`-f` or :code:`f.inv()`, is reserved for that operation on the Map itself, as in linear algebra.
-It raises until it is implemented, so adding it later breaks nothing.
+Such an operation raises an error until kingdon implements the operation.
+Thus, adding the operation later breaks no code.

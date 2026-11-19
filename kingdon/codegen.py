@@ -4,6 +4,7 @@ import re
 import string
 from itertools import chain
 from typing import NamedTuple, TYPE_CHECKING
+from dataclasses import dataclass
 from collections.abc import Callable
 import linecache
 import inspect
@@ -31,6 +32,8 @@ class CompiledExpression(NamedTuple):
         returns a tuple of :code:`len(keys_out)`.
     :param wrapped_func: decorated func if a wrapper was provided, else identical to func.
     :param mvtype: type of the output multivector. Defaults to :code:`MultiVector`.
+    :param simplify: whether a call on symbolic multivectors applies the
+        :code:`simp_func` of the algebra to its output.
     """
     algebra: Algebra
     keys_out: tuple[int]
@@ -39,15 +42,42 @@ class CompiledExpression(NamedTuple):
     output_mv_idx: int | None = None
     wrapped_func: Callable | None = None
     values_asarray: Callable | None = None
+    simplify: bool = False
 
     def __call__(self, *mvs):
         issymbolic = any(mv.issymbolic for mv in mvs)
         values_in = tuple(mv.values() if mv.keys() else () for mv in mvs)  # numba cannot infer the type of an empty list
         values_out = self.func(*values_in) if issymbolic else self.wrapped_func(*values_in)
-        if self.output_mv_idx is not None: return None  # The function uses .set
-        return self.mvtype.fromkeysvalues(
+        simplify = issymbolic and self.simplify and self.algebra.simp_func
+        if (output_mv_idx := self.output_mv_idx) is not None:  # The function uses .set
+            if simplify: mvs[output_mv_idx].set(_simplified(mvs[output_mv_idx]))
+            return None
+        mv_out = self.mvtype.fromkeysvalues(
             self.algebra, self.keys_out, values_out, values_asarray=self.values_asarray, raw=issymbolic
         )
+        return _simplified(mv_out) if simplify else mv_out
+
+
+class DirectExpression(CompiledExpression):
+    """
+    The code of an operator of a large algebra, made by
+    :func:`~kingdon.operator_dict.call_directly`. Generating code for
+    the values is too costly there, so :code:`func` is the function of
+    the operator itself and runs on the multivectors.
+    """
+    def __call__(self, *mvs):
+        return self.wrapped_func(*mvs)
+
+
+def _simplified(mv: MultiVector) -> MultiVector:
+    """
+    :code:`mv` with the :code:`simp_func` of its algebra applied to its
+    coefficients. Those that simplify to zero are dropped, unless we are
+    in full_layout mode.
+    """
+    if mv.algebra.full_layout:
+        return mv.map(mv.algebra.simp_func)
+    return mv.filter(mv.algebra.simp_func, map=True)
 
 
 def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, default: type = MultiVector):
@@ -106,7 +136,7 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
     return best_MVType, best_layout
 
 
-def symbolic_layout(mv: MultiVector) -> dict:
+def _symbolic_layout(mv: MultiVector) -> dict:
     """ The layout of a symbolic multivector: a coefficient that is a number is a fixed component, and any other is free. """
     def is_number(x):
         try: float(x); return True
@@ -116,16 +146,32 @@ def symbolic_layout(mv: MultiVector) -> dict:
     return {k: v for k, v in layout.items() if v != 0.0}
 
 
-def funcname(name: str, mvs) -> str:
+def _function_name(name: str, mvs) -> str:
     """ The name of the code generated for these multivectors, which is always an identifier. """
     return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X') for mv in mvs)
 
 
-def symbolic_pass(codegen, *mvs, name=None):
+@dataclass
+class SymbolicPass:
     """
-    Run :code:`codegen` on the symbolic :code:`mvs`.
+    What a symbolic pass of a function gives, see :func:`symbolic_pass`.
+    :func:`do_compile_symbolic` lambdifies it into the code of an
+    operator, and :func:`do_compile_curried` factors it first, into the
+    code of a curried Map.
+    """
+    name: str  # The name of the function to generate.
+    args: dict  # The symbols of each input multivector, by the name of its argument in that function.
+    keys: tuple[int]
+    exprs: list
+    mvtype: MultiVectorType
+    output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
 
-    :return: the name and the arguments of the function to generate, the keys and expressions of its output, the type of that output, and the index of the multivector that :code:`codegen` modified using set, if any.
+
+def symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
+    """
+    Run :code:`codegen` on the symbolic :code:`mvs`, which is the first
+    step of generating its code, and find the type of its output from
+    the layout of the result.
     """
     algebra = mvs[0].algebra
     mvs_orig = [copy.deepcopy(mv) for mv in mvs]
@@ -133,13 +179,13 @@ def symbolic_pass(codegen, *mvs, name=None):
     res = codegen(*(mv.asmvtype() for mv in mvs))
 
     MVType = algebra.mvtype
-    output_mv_idx = None  # If codegen modified one of the mvs using set, this will be the index of the modified mv.
+    output_mv_idx = None
     if res is None:
         output_mv_idx = next(i for i, mv in enumerate(mvs) if mv != mvs_orig[i])
         res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        MVType, layout = resolve_layout(algebra._type_layouts, symbolic_layout(res), default=algebra.mvtype)
+        MVType, layout = resolve_layout(algebra._type_layouts, _symbolic_layout(res), default=algebra.mvtype)
 
         if layout:
             # In full_layout mode the result carries every free component of its type.
@@ -150,11 +196,14 @@ def symbolic_pass(codegen, *mvs, name=None):
     args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
             for arg_name, arg in zip(string.ascii_uppercase, mvs)}
     keys = () if output_mv_idx is not None else tuple(res.keys())
-    return funcname(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, output_mv_idx
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, output_mv_idx)
 
 
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
     """
+    Generate the code of an operator: lambdify its
+    :func:`symbolic_pass`.
+
     :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
         that returns a :class:`~kingdon.multivector.MultiVector`.
     :param mvs: Any remaining positional arguments are taken to be symbolic :class:`~kingdon.multivector.MultiVector`'s.
@@ -164,16 +213,19 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
     :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
     :return: Instance of :class:`CompiledExpression`.
     """
-    lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
     algebra = mvs[0].algebra
-    name, args, keys, exprs, MVType, output_mv_idx = symbolic_pass(codegen, *mvs, name=name)
-    func = lambdifier(args, exprs, funcname=name, cse=algebra.cse, output_mv_idx=output_mv_idx)
-    return CompiledExpression(algebra, keys, func, MVType, output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray)
+    symbolic = symbolic_pass(codegen, *mvs, name=name)
+    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic.args, symbolic.exprs, funcname=symbolic.name, cse=algebra.cse, output_mv_idx=symbolic.output_mv_idx)
+    return CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, symbolic.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray)
 
 
-def split(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
+def factor_out_coefficients(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
     """
-    Factor :code:`exprs` into the part that needs :code:`symbols` and the part that does not.
+    Factor :code:`exprs` into the part that needs :code:`symbols` and
+    the part that does not, which is how :func:`do_compile_curried`
+    factors the output of a Map when some of its arguments are curried.
+    :code:`symbols` are those of the open arguments, so the coefficients
+    only depend on the curried ones.
 
     Every expression is collected by its monomials in :code:`symbols`, and the coefficient of each monomial, which holds all other symbols, gets a name: :code:`{prefix}0`, :code:`{prefix}1`, ...
     Coefficients that are equal up to sign share a name, and a denominator without :code:`symbols` is divided out in the coefficients.
@@ -201,28 +253,89 @@ def split(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tu
     return list(names), exprs
 
 
-def do_compile_curried(codegen, *mvs, curried: tuple[int, ...], name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> tuple[CompiledExpression, CompiledExpression]:
+def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:
     """
-    Like :func:`do_compile_symbolic`, but split for currying the multivectors at the positions in :code:`curried`.
+    The entries of the kernel of the multilinear map that :code:`exprs`
+    are once :func:`factor_out_coefficients` has factored them, or
+    :code:`None` if they are not multilinear in their inputs.
 
-    :return: the code that calculates the curried coefficients from the values of the curried multivectors, and the code that calculates the output from those coefficients followed by the values of the other multivectors.
+    This is how :attr:`~kingdon.operator_dict.Map.kernel` finds where
+    each curried coefficient belongs, and whether a Map has a kernel at
+    all. A term is an entry of the kernel, at the position that its
+    symbol of each input has on the axis of that input. A term without a
+    symbol of an input belongs to the fixed component of that input,
+    divided by the fixed value, so multilinear means multilinear in
+    homogeneous coordinates. An input with two fixed components has no
+    single position for such a term, and the first one gets it.
+
+    :param names: the names of the coefficients.
+    :param axes: for each input, the position of each of its symbols on
+        its axis.
+    :param fixed: for each input, the position and the value of its
+        fixed component, if it has one.
+    :return:
+        :code:`{(index of the expression, *positions): (number, index of the coefficient)}`.
+        The entry is the number times the coefficient, or the number
+        alone if the index is :code:`None`.
+    """
+    names = {name: i for i, name in enumerate(names)}
+    entries = {}
+    for i, expr in enumerate(exprs):
+        if expr.denom != 1:
+            return None
+        for number, *factors in expr.numer.args:
+            if not number:
+                continue
+            positions = [i]
+            for axis, constant in zip(axes, fixed):
+                symbols = [f for f in factors if f in axis]
+                if len(symbols) > 1 or not symbols and constant is None:
+                    return None
+                if not symbols and constant[1] != 1:
+                    number = number / constant[1]
+                positions.append(axis[symbols[0]] if symbols else constant[0])
+            entries[tuple(positions)] = number, next((names[f] for f in factors if f in names), None)
+    return entries
+
+
+@dataclass
+class CurriedCode:
+    """
+    The code of a curried Map in two parts, made by
+    :func:`do_compile_curried`, and what :func:`kernel_entries` needs to
+    read a kernel from it.
+    """
+    coefficients: CompiledExpression  # The curried coefficients from the values of the curried multivectors.
+    code: CompiledExpression  # The output from those coefficients followed by the values of the other multivectors.
+    exprs: list[RationalPolynomial]  # The output in terms of the symbols of the other multivectors and :attr:`names`.
+    names: list[str]  # The names of the coefficients.
+    symbols: list[list[str]]  # The symbols of each of the other multivectors.
+
+
+def do_compile_curried(symbolic: SymbolicPass, algebra, curried: tuple[int, ...], lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CurriedCode:
+    """
+    Generate the code of a Map with the multivectors at the positions in
+    :code:`curried` curried, from the symbolic pass of its operator.
+    Like :func:`do_compile_symbolic`, except that
+    :func:`factor_out_coefficients` first factors the result: one
+    function calculates the curried coefficients from the curried
+    values, the other takes them and the open arguments. So currying a
+    new value only runs the first function, and compiles nothing.
     """
     lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
     wrapper = wrapper or (lambda func: func)
-    algebra = mvs[0].algebra
-    name, args, keys, exprs, MVType, _ = symbolic_pass(codegen, *mvs, name=name)
-    held = {arg: values for i, (arg, values) in enumerate(args.items()) if i in curried}
-    remaining = {arg: values for i, (arg, values) in enumerate(args.items()) if i not in curried}
-    symbols = {_rp_var_name(v) for v in flatten(list(remaining.values()))}
+    held = {arg: values for i, (arg, values) in enumerate(symbolic.args.items()) if i in curried}
+    remaining = {arg: values for i, (arg, values) in enumerate(symbolic.args.items()) if i not in curried}
+    symbols = [[_rp_var_name(v) for v in flatten(values)] for values in remaining.values()]
     prefix = 'K'
-    while any(_rp_var_name(v).startswith(prefix) for v in flatten(list(args.values()))):
+    while any(_rp_var_name(v).startswith(prefix) for v in flatten(list(symbolic.args.values()))):
         prefix += '_'
-    coefficients, exprs = split(exprs, symbols, prefix)
-    names = [RationalPolynomial.fromname(f'{prefix}{i}') for i in range(len(coefficients))]
-    calculate = lambdifier(held, coefficients, funcname=f'{name}_coefficients', cse=algebra.cse)
-    func = lambdifier({prefix: names, **remaining}, exprs, funcname=f'{name}_curried', cse=algebra.cse)
-    return (CompiledExpression(algebra, (), calculate, None, wrapped_func=wrapper(calculate)),
-            CompiledExpression(algebra, keys, func, MVType, wrapped_func=wrapper(func), values_asarray=values_asarray))
+    coefficients, exprs = factor_out_coefficients(symbolic.exprs, set().union(*symbols), prefix)
+    names = [f'{prefix}{i}' for i in range(len(coefficients))]
+    calculate = lambdifier(held, coefficients, funcname=f'{symbolic.name}_coefficients', cse=algebra.cse)
+    func = lambdifier({prefix: [RationalPolynomial.fromname(name) for name in names], **remaining}, exprs, funcname=f'{symbolic.name}_curried', cse=algebra.cse)
+    return CurriedCode(CompiledExpression(algebra, (), calculate, None, wrapped_func=wrapper(calculate)),
+                   CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, wrapped_func=wrapper(func), values_asarray=values_asarray, simplify=True), exprs, names, symbols)
 
 
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
@@ -231,7 +344,7 @@ def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) ->
     namespace = algebra.numspace
 
     res = codegen(*tapes)
-    name = funcname(name or codegen.__name__, tapes)
+    name = _function_name(name or codegen.__name__, tapes)
     header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
@@ -339,6 +452,14 @@ def _rp_var_name(v):
     return '_'
 
 
+def _unpacking_target(values) -> str:
+    """
+    The target that unpacks an argument holding :code:`values`, however
+    deep they are nested, into their names.
+    """
+    return f"[{', '.join(_unpacking_target(v) if isinstance(v, (list, tuple)) else _rp_var_name(v) for v in values)}]"
+
+
 def unflatten(template, flat):
     it = iter(flat)
     def walk(t):
@@ -362,17 +483,7 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
     names = list(args_dict)
     body_lines = []
     for name, values in args_dict.items():
-        has_nested = any(isinstance(v, (list, tuple)) for v in values)
-        if has_nested:
-            temp_names = [f'_{name}_{i}' for i in range(len(values))]
-            body_lines.append(f'    [{", ".join(temp_names)}] = {name}')
-            for temp_name, v in zip(temp_names, values):
-                if isinstance(v, (list, tuple)):
-                    body_lines.append(f'    [{", ".join(_rp_var_name(sv) for sv in v)}] = {temp_name}')
-                else:
-                    body_lines.append(f'    {_rp_var_name(v)} = {temp_name}')
-        else:
-            body_lines.append(f'    [{", ".join(_rp_var_name(v) for v in values)}] = {name}')
+        body_lines.append(f'    {_unpacking_target(values)} = {name}')
 
     for cse_name, poly_args in cse_pairs:
         body_lines.append(f'    {cse_name}={poly_format(poly_args)}')
@@ -475,7 +586,7 @@ def lambdify(
                     return _lambdify_poly_cse(args, exprs, funcname, cse_pairs, numer_simplified, denom_simplified,
                                               output_mv_idx=output_mv_idx)
 
-    tosympy = lambda x: x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
+    tosympy = lambda x: [tosympy(v) for v in x] if isinstance(x, (list, tuple)) else x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
     if cse_pairs is not None:
         args = {name: [tosympy(v) for v in values] for name, values in args.items()}
         cses = [(name, tosympy(Polynomial(poly_args))) for name, poly_args in cse_pairs]

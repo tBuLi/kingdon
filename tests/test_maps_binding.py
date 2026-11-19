@@ -1,7 +1,6 @@
 """
-Binding types and None to a Map: specialization, hints that narrow, return hints and acceptance.
-
-`f(Vector)` raises TypeError before specialization exists, because it calls `Vector()`. So every `pytest.raises(TypeError)` here has a line before it that only works once specialization does.
+Binding types and None to a Map: specialization and hints, which
+describe the arguments of a Map without checking them.
 """
 import pytest
 
@@ -50,8 +49,7 @@ def z(alg):
 def test_type_narrows_an_argument_without_consuming_it(alg, x, y, z, symbolic):
     m = add_f(alg, symbolic)(Vector, Vector, Bivector)
     assert same(m(x, y, z), x * y * z)
-    with pytest.raises(TypeError):
-        m(z, y, z)
+    assert same(m(z, y, z), z * y * z)
 
 
 def test_builtin_operators_specialize(alg, x, y, z):
@@ -59,8 +57,7 @@ def test_builtin_operators_specialize(alg, x, y, z):
     assert same(alg.sw(Bireflection, Vector)(R, x), R >> x)
     m = alg.reverse(Bivector)
     assert same(m(z), ~z)
-    with pytest.raises(TypeError):
-        m(x)
+    assert same(m(x), ~x)
 
 
 def test_none_and_multivector_skip_an_unhinted_argument(alg):
@@ -100,12 +97,10 @@ def test_too_many_arguments_raise_type_error_and_only_required_parameters_count_
         alg.ip(Vector, Bivector, Vector)
 
 
-def test_specialization_only_narrows(pga3d):
+def test_specialization_replaces_the_declared_type(pga3d):
     m = add_f(pga3d)(Vector)
     assert repr(m(EVector)) == 'f(EVector, MultiVector, MultiVector)'
-    for not_narrower in (Bivector, MultiVector):
-        with pytest.raises(TypeError):
-            m(not_narrower)
+    assert repr(m(Bivector)) == 'f(Bivector, MultiVector, MultiVector)'
 
 
 def test_string_hint_is_the_starting_specialization(alg, x, z):
@@ -114,38 +109,10 @@ def test_string_hint_is_the_starting_specialization(alg, x, z):
         return a * b
 
     assert same(g(x, z), x * z)
-    with pytest.raises(TypeError):
-        g(z, x)
+    assert same(g(z, x), z * x)
 
 
-def test_return_hint_is_checked_at_first_compile(alg, x, y):
-    @alg.add_operator(symbolic=True)
-    def right(a, b) -> Bireflection:
-        return a * b
-
-    @alg.add_operator(symbolic=True)
-    def wrong(a, b) -> Vector:
-        return a * b
-
-    sparse = alg.vector(e1=2.)
-    assert same(right(sparse, sparse), alg.scalar([4.]))
-    with pytest.raises(TypeError):
-        wrong(x, y)
-
-
-def test_return_hint_is_still_checked_after_the_kernel(pga3d):
-    @pga3d.add_operator(symbolic=True)
-    def h(a) -> Point:
-        return a
-
-    t = sample(pga3d.trivector)
-    m = pga3d.multivector(t.values(), keys=t.keys())
-    h(Point).kernel
-    with pytest.raises(TypeError):
-        h(m)
-
-
-def test_specialization_accepts_inputs_by_layout_without_casting_them(pga3d):
+def test_specialization_does_not_cast_its_inputs(pga3d):
     @pga3d.add_operator(symbolic=True)
     def identity(a):
         return a
@@ -155,9 +122,6 @@ def test_specialization_accepts_inputs_by_layout_without_casting_them(pga3d):
         assert same(out, a)
         assert type(out) is type(identity(a))
         assert out.keys() == identity(a).keys()
-    m = identity(Point)
-    with pytest.raises(TypeError):
-        m(sample(pga3d.trivector))
 
 
 def test_specialization_is_memoized(alg):
@@ -173,17 +137,10 @@ def test_specialization_shares_the_compile_cache_of_the_map_it_narrows(alg, x, y
     assert len(calls) == 1
 
 
-def test_specialization_on_a_type_not_declared_on_the_algebra_raises_type_error(alg):
+def test_specialization_on_a_type_not_declared_on_the_algebra_is_not_checked(alg):
     alg7 = Algebra(7)
     f, large, y = add_f(alg), add_f(alg7), sample(alg7.vector)
-    f(Vector)
-    large(MultiVector)
-    with pytest.raises(TypeError):
-        f(Point)
-    with pytest.raises(TypeError):
-        large(Vector)
-    with pytest.raises(TypeError):
-        alg7.reverse(Vector)
-    with pytest.raises(TypeError):
-        alg7.add(y, Vector)
-
+    assert repr(f(Point)) == 'f(Point, MultiVector, MultiVector)'
+    assert repr(large(Vector)) == 'f(Vector, MultiVector, MultiVector)'
+    assert repr(alg7.reverse(Vector)) == 'reverse(Vector)'
+    assert repr(alg7.add(y, Vector)) == 'add(a, Vector)'

@@ -1,8 +1,31 @@
+"""
+Every operator of an algebra is a :class:`Map`, and every Map has an
+:class:`OperatorDict` that makes and caches its code.
+
+What a call :code:`f(*args)` does:
+
+1. With a multivector for every open argument, the OperatorDict of the
+   Map looks up the code for their types and keys, makes it with its
+   :code:`code_generator` if it has none yet, and runs it.
+   :code:`code_generator` is :func:`compile_symbolic`,
+   :func:`compile_recorded`, or in a large algebra
+   :func:`call_directly`.
+2. Anything else goes to :func:`_bind_arguments`. Tapes record the Map,
+   Maps compose with it, and types and values give a new Map with those
+   arguments: a specialization or a curried Map.
+3. The code of a curried Map comes from :func:`_curried_code`. It
+   factors a symbolic pass of the function into the code of the curried
+   coefficients and the code that takes them, and the
+   :class:`CurryingCache` of the operator keeps both, so currying a new
+   value compiles nothing.
+4. :attr:`Map.kernel` and :attr:`Map.outermorphism` read the same cache,
+   for the whole layout of the declared types.
+"""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 from types import NoneType
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, replace, InitVar
 from collections.abc import Mapping, Callable, Iterable
 from functools import wraps, cached_property, partial, reduce
 import inspect
@@ -11,7 +34,7 @@ import string
 import numpy as np
 
 import kingdon.operators as ops
-from kingdon.codegen import CompiledExpression, Curried, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries
+from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, symbolic_pass
 from kingdon.multivector import BinaryOperators, MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -36,7 +59,7 @@ def resolve_and_expand(func):
         mvs = list(mvs)
         for i, mv in enumerate(mvs):
             # Multivector types and Maps are callable too, but are Map arguments as they are.
-            while not isinstance(mv, (MultiVector, MultiVectorType, OperatorDict)) and isinstance(mv, Callable):
+            while not isinstance(mv, (MultiVector, MultiVectorType, Map)) and isinstance(mv, Callable):
                 mv = mv()
             mvs[i] = mv
 
@@ -49,23 +72,105 @@ def resolve_and_expand(func):
     return wrapper
 
 
-def typekeys(mv: MultiVector) -> tuple[type, tuple[int]]:
-    """ What the code for a multivector depends on. """
+def _type_and_keys(mv: MultiVector) -> tuple[type, tuple[int]]:
+    """
+    What the code for a multivector depends on, and so the key of the
+    code caches.
+    """
     return type(mv), mv.keys()
 
 
-def layout_keys(algebra, mvtype: type) -> tuple[int]:
+def _layout_keys(algebra, mvtype: type) -> tuple[int]:
     """ The keys of the whole layout of :code:`mvtype`, fixed components included, which is what an axis of a kernel follows. """
     return tuple(algebra._type_layouts.get(mvtype) or mvtype.sanitize_keys_grades(algebra, full_layout=False))
 
 
-def hinted_axes(hint) -> int:
-    """ The number of axes that a hint such as :code:`MultiVector[2]` or :code:`MultiVector[(2, 3)]` puts before those of a batch. """
-    return 0 if not isinstance(hint, tuple) else len(hint[1]) if isinstance(hint[1], tuple) else 1
+def _cached(cache: dict, key, make):
+    """
+    :code:`cache[key]`, made by calling :code:`make` the first time.
+    """
+    if key not in cache:
+        cache[key] = make()
+    return cache[key]
+
+
+def _resolved_signature(codegen) -> inspect.Signature:
+    """
+    The signature of the function of an operator, from which its type
+    hints and output type are read.
+    """
+    # A hint written as a string is the type it names in the module of the function. The built-ins only import MultiVector for type checkers.
+    return inspect.signature(codegen, eval_str=True, locals={'MultiVector': MultiVector})
+
+
+def _codegen_options(operator: OperatorDict) -> dict:
+    """
+    The options of an operator that every compile of its code is given.
+    """
+    return dict(lambdifier=operator.lambdifier, lambdifier_kwargs=operator.lambdifier_kwargs, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
+
+
+def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]]], shapes_in: tuple[tuple[int]], symbolcls) -> tuple[MultiVector]:
+    """
+    A multivector of symbols for each argument of an operator, on which
+    its function runs to generate its code or to curry it.
+    """
+    algebra = operator.algebra
+
+    def symbolic_mv(name, hint, mvtype, keys, shape):
+        depth = hint[1] if isinstance(hint, tuple) else 0  # Must come from the type-hint.
+        if depth is None: depth = shape[0]  # If the type hint was MultiVector[None] than the depth should be taken from the input
+        # During codegen we need to ignore full_layout
+        if not depth:
+            return mvtype.fromname(algebra, name, keys, symbolcls=symbolcls, full_layout=False)
+        if isinstance(depth, tuple):  # One axis per length, as a kernel has.
+            symbols = lambda name, lengths: [symbols(f'{name}_{k}', lengths[1:]) for k in range(lengths[0])] if lengths else symbolcls(name)
+            return mvtype.fromkeysvalues(algebra, keys, [symbols(f'{name}{key}', depth) for key in keys], raw=True)
+        return stack([mvtype.fromname(algebra, f'{name}_{k}', keys, symbolcls=symbolcls, full_layout=False) for k in range(depth)])
+
+    return tuple(symbolic_mv(name, hint, mvtype, keys, shape) for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in))
+
+
+def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
+    """
+    The default :code:`code_generator` of an :class:`OperatorDict`:
+    compile a symbolic pass of its function. This is the only one with
+    which a curried Map factors, see :class:`CurryingCache`.
+    """
+    mvs = _symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls)
+    return do_compile_symbolic(operator.codegen, *mvs, name=operator.name, **_codegen_options(operator))._replace(simplify=True)
+
+
+def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
+    """
+    The :code:`code_generator` of an operator added with
+    :code:`symbolic=False`: run its function on tapes, which record the
+    operators it calls, and compile that recording. It is cheaper than
+    :func:`compile_symbolic` for a large function, but the code is not
+    optimized across those operators.
+    """
+    tapes = []
+    for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in):
+        depth = hint[1] if isinstance(hint, tuple) else 0  # Must come from the type-hint.
+        if depth is None: depth = shape[1]  # If the type hint was MultiVector[None] than the depth should be taken from the input
+        tapes.append(TapeRecorder.fromname(operator.algebra, name, keys, mvtype=mvtype, shape=(depth,) if depth else ()))
+    return do_compile(operator.codegen, *tapes, name=operator.name, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
+
+
+def call_directly(operator: OperatorDict, types_in, shapes_in) -> DirectExpression:
+    """
+    The :code:`code_generator` of the operators of a large algebra,
+    where generating code is too costly. Nothing is compiled: the code
+    calls the function of the operator on the multivectors themselves.
+    The keys of the output are not known in advance, so they are all
+    those of the algebra.
+    """
+    algebra, func = operator.algebra, operator.codegen
+    return DirectExpression(algebra, tuple(algebra.canon2bin.values()), func, algebra.mvtype, wrapped_func=operator.wrapper(func) if operator.wrapper else func)
 
 
 @dataclass
-class OperatorDict(BinaryOperators, Mapping):
+class OperatorDict(Mapping):
     """
     A dict-like object which performs codegen of a particular operator,
     and caches the result for future use. For example, to generate the geometric product,
@@ -75,13 +180,18 @@ class OperatorDict(BinaryOperators, Mapping):
         alg = Algebra(3, 0, 1)
         gp = OperatorDict('gp', codegen=ops.gp, algebra=alg)
 
-    Here, :code:`ops.gp` is a function that takes two symbolic :class:`~kingdon.multivector.MultiVector` as input
-    and outputs a single :class:`~kingdon.multivector.MultiVector`.
+    Here, :code:`ops.gp` is a function that takes two symbolic
+    :class:`~kingdon.multivector.MultiVector` as input and outputs a
+    single :class:`~kingdon.multivector.MultiVector`. Every :class:`Map`
+    has one, which is shared by its specializations.
 
-    An OperatorDict is a Map: calling it with a type specializes it, with a value curries it and with a Map composes it.
-    All of these give an OperatorDict with the same :code:`codegen`.
-
-    :param name: The name of the operator. A Map without a name of its own has how it prints here instead, with a placeholder for each argument.
+    :param name: The name of the operator. The operator of a Map without
+        a name of its own has how that Map prints here instead, with a
+        placeholder for each argument.
+    :param code_generator: The function that makes the code for the
+        types and keys of the inputs, and for their shapes:
+        :func:`compile_symbolic`, :func:`compile_recorded` or
+        :func:`call_directly`.
     :param shares: Whether two Map operands of this operator share their open arguments, as the terms of a sum do.
     """
     name: str
@@ -93,12 +203,10 @@ class OperatorDict(BinaryOperators, Mapping):
     lambdifier_kwargs: dict = field(default_factory=dict, repr=False)
     wrapper: Callable = field(default=None, repr=False)
     values_asarray: Callable = field(default=None, repr=False)
+    code_generator: Callable = field(default=compile_symbolic, repr=False)
     shares: bool = field(default=False, repr=False)
-    _root: OperatorDict = field(default=None, repr=False, compare=False)  # The Map this one was specialized or curried from.
-    _given: tuple = field(default=None, repr=False, compare=False)  # The :attr:`_arguments` of a specialized or curried Map.
-    _made: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # What a root makes once for all Maps derived from it, see :func:`once`.
-
-    _scalar_type = Scalar
+    _currying_caches: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The :class:`CurryingCache` for each set of types and keys.
+    _maps: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The specializations of this operator and the Maps of what was made from it, so each is made once.
 
     def __post_init__(self):
          # If the user forces a different codegen settings for this operator then give them what they want.
@@ -110,106 +218,185 @@ class OperatorDict(BinaryOperators, Mapping):
             self.wrapper = self.algebra.wrapper
         if not self.values_asarray:
             self.values_asarray = self.algebra.values_asarray
-        if self._root is None:
-            self._root = self
-
-    def __repr__(self):
-        output = self.codegen_output_type
-        arguments = (a.__name__ if isinstance(a, MultiVectorType) else string.ascii_lowercase[i] for i, a in enumerate(self._arguments))
-        return pattern(self).format(*arguments) + (f' -> {output.__name__}' if output is not self.algebra.mvtype else '')
 
     def __len__(self):
         return len(self.operator_dict)
 
-    def _make_symbolic_mv(self, name, keys, shape, mvtype, mvtypehint) -> MultiVector:
-        depth = mvtypehint[1] if isinstance(mvtypehint, tuple) else 0  # Must come from the type-hint.
-        if depth is None: depth = shape[0]  # If the type hint was MultiVector[None] than the depth should be taken from the input
-        # During codegen we need to ignore full_layout
-        if not depth:
-            return mvtype.fromname(self.algebra, name, keys, symbolcls=self.codegen_symbolcls, full_layout=False)
-        if isinstance(depth, tuple):  # One axis per length, as a kernel has.
-            symbols = lambda name, lengths: [symbols(f'{name}_{k}', lengths[1:]) for k in range(lengths[0])] if lengths else self.codegen_symbolcls(name)
-            return mvtype.fromkeysvalues(self.algebra, keys, [symbols(f'{name}{key}', depth) for key in keys], raw=True)
-        return stack([mvtype.fromname(self.algebra, f'{name}_{k}', keys, symbolcls=self.codegen_symbolcls, full_layout=False)
-                      for k in range(depth)])
-
-    def make_symbolic_mvs(self, types_in: tuple[tuple[type, tuple[int]]], shapes_in: tuple[tuple[int]]) -> tuple[MultiVector]:
-        return tuple(
-            self._make_symbolic_mv(name, keys, shape, MVtype, MVTypeHint)
-            for (name, MVTypeHint), (MVtype, keys), shape in zip(self.codegen_input_types.items(), types_in, shapes_in)
-        )
-
-    def _generate(self, types_in, shapes_in) -> CompiledExpression:
-        return do_compile_symbolic(self.codegen, *self.make_symbolic_mvs(types_in, shapes_in), **options(self))
-
-    def __getitem__(self, mvs: tuple[MultiVector]):
-        return code_of(self, tuple(map(typekeys, mvs)), [mv.shape for mv in mvs])
+    def __getitem__(self, mvs: tuple[MultiVector]) -> CompiledExpression:
+        return _code_for(self, tuple(map(_type_and_keys, mvs)), [mv.shape for mv in mvs])
 
     def __contains__(self, mvs: tuple[MultiVector]):
-        return tuple(map(typekeys, mvs)) in self.operator_dict
+        return tuple(map(_type_and_keys, mvs)) in self.operator_dict
 
     def __iter__(self):
         return iter(self.operator_dict)
 
-    @cached_property
-    def codegen_input_types(self):
-        return {name: self.algebra.mvtype if p.annotation is p.empty else p.annotation
-                for name, p in signature(self.codegen).parameters.items() if p.default is p.empty}
-
-    @cached_property
-    def codegen_output_type(self):
-        return_annotation = signature(self.codegen).return_annotation
-        return self.algebra.mvtype if return_annotation is inspect.Signature.empty else return_annotation
-
-    @cached_property
-    def _arguments(self) -> tuple:
-        """ What this Map has for each argument of :code:`codegen`: the declared type of an open argument, or the value of a curried one. """
-        return self._given or tuple(hint[0] if isinstance(hint, tuple) else hint for hint in self.codegen_input_types.values())
-
-    @cached_property
-    def _arity(self) -> int:
-        return len(open_types(self))
-
-    @property
-    def _splits(self) -> bool:
-        """ Whether currying splits the symbolic result of this Map. Otherwise it is a partial application, which only remembers the value. """
-        return self.codegen_symbolcls == RationalPolynomial.fromname
-
-    @resolve_and_expand
-    def __call__(self, *args):
-        # Multivectors first and list comprehensions, which are inlined, because this is the hot path.
-        if len(args) == self._arity and (all([isinstance(arg, MultiVector) for arg in args]) or not any([isinstance(arg, (NoneType, MultiVectorType, OperatorDict, TapeRecorder)) for arg in args])):
-            return self._evaluate(sanitized(self, args))
-        return bind(self, args)
-
-    def _evaluate(self, mvs):
+    def __call__(self, *mvs):
+        """
+        The operator on multivectors. Anything else is taken to be a
+        scalar.
+        """
         # List comprehensions, because they are inlined and this is the hot path.
+        mvs = [mv if isinstance(mv, MultiVector) else Scalar.fromkeysvalues(self.algebra, (0,), [mv]) for mv in mvs]
+        for mv in mvs[1:]:
+            if mvs[0].algebra != mv.algebra:
+                raise AlgebraError("Cannot multiply elements of different algebra's.")
         types_in = tuple([(type(mv), mv.keys()) for mv in mvs])
-        compiled_expr = self.operator_dict.get(types_in) or code_of(self, types_in, [mv.shape for mv in mvs])
-        mv_out = compiled_expr(*mvs)
+        return (self.operator_dict.get(types_in) or _code_for(self, types_in, [mv.shape for mv in mvs]))(*mvs)
 
-        if any([mv.issymbolic for mv in mvs]) and self.algebra.simp_func:
-            if (output_mv_idx := compiled_expr.output_mv_idx) is not None:  # A function that contains .set
-                mvs[output_mv_idx].set(simplified(mvs[output_mv_idx]))
-            else:
-                mv_out = simplified(mv_out)
-        return mv_out
+    @cached_property
+    def _hints(self) -> dict:
+        """
+        The type hint of each argument of :code:`codegen` by its name,
+        which is the multivector type of the algebra for an argument
+        without one.
+        """
+        return {name: self.algebra.mvtype if p.annotation is p.empty else p.annotation
+                for name, p in _resolved_signature(self.codegen).parameters.items() if p.default is p.empty}
+
+
+class UnaryOperatorDict(OperatorDict):
+    """
+    The OperatorDict of a unary operator of the algebra, which takes a
+    multivector where an OperatorDict takes a tuple of them.
+    """
+    def __contains__(self, mv: MultiVector):
+        return super().__contains__((mv,))
+
+    def __getitem__(self, mv: MultiVector):
+        return super().__getitem__((mv,))
+
+
+def _code_for(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
+    """
+    The code of an operator for these types and keys, made by its
+    :code:`code_generator` the first time.
+    """
+    return _cached(operator.operator_dict, types_in, lambda: operator.code_generator(operator, types_in, shapes_in))
+
+
+def _factors_when_curried(operator: OperatorDict) -> bool:
+    """
+    Whether currying factors the symbolic result of an operator, see
+    :class:`CurryingCache`. Otherwise it is a partial application, which
+    only remembers the value.
+    """
+    return operator.code_generator is compile_symbolic and operator.codegen_symbolcls == RationalPolynomial.fromname
+
+
+@dataclass
+class CurryingCache:
+    """
+    The symbolic pass of the function of an operator on kingdon's own
+    symbols, for one set of types and keys, with the code that currying
+    makes from it. Every way to curry these types and their kernel come
+    from this one pass, whatever the :code:`code_generator` of the
+    operator is. The operator keeps one per set of types and keys, so a
+    curried Map only calculates its coefficients, and currying a new
+    value compiles nothing.
+    """
+    operator: OperatorDict
+    types: tuple
+    shapes: InitVar[tuple]
+    symbolic: SymbolicPass = field(init=False)
+    factors: dict = field(default_factory=dict, init=False)  # The :class:`~kingdon.codegen.CurriedCode` for each set of curried positions.
+    entries: dict = field(default_factory=dict, init=False)  # The kernel entries for each set of curried positions.
+
+    def __post_init__(self, shapes):
+        self.symbolic = symbolic_pass(self.operator.codegen, *_symbolic_mvs(self.operator, self.types, shapes, RationalPolynomial.fromname), name=self.operator.name)
+
+    def factor(self, positions: tuple[int, ...]) -> CurriedCode:
+        """
+        The code that calculates the curried coefficients of the
+        arguments at :code:`positions`, and the code that takes them.
+        """
+        return _cached(self.factors, positions, lambda: do_compile_curried(self.symbolic, self.operator.algebra, positions, **_codegen_options(self.operator)))
+
+    def kernel_entries(self, positions: tuple[int, ...]) -> dict | None:
+        """
+        The entries of the kernel on the arguments that are not at
+        :code:`positions`, see :func:`~kingdon.codegen.kernel_entries`.
+        They follow the whole layout of a type, so the pass has to be
+        for the keys of that layout.
+        """
+        def entries():
+            factors, algebra = self.factor(positions), self.operator.algebra
+            types = [t for i, t in enumerate(self.types) if i not in positions]
+            axes = [{symbol: _layout_keys(algebra, mvtype).index(key) for symbol, key in zip(symbols, keys)} for symbols, (mvtype, keys) in zip(factors.symbols, types)]
+            fixed = [next(((i, v) for i, v in enumerate(algebra._type_layouts.get(mvtype, {}).values()) if v != ...), None) for mvtype, _ in types]
+            return kernel_entries(factors.exprs, factors.names, axes, fixed)
+
+        return _cached(self.entries, positions, entries)
+
+
+@dataclass(eq=False)
+class Map(BinaryOperators):
+    """
+    A function from multivectors to a multivector that an algebra can
+    generate code for. It is an operator with the declared type of each
+    of its open arguments and the value of each curried one. Calling it
+    with multivectors evaluates it, with a type specializes it, with a
+    value curries it, and with a Map composes it.
+
+    :param operator: The :class:`OperatorDict` of the function of this
+        Map.
+    :param _arguments: The :attr:`arguments` of this Map, which default
+        to the type hints of the function.
+    """
+    operator: OperatorDict
+    _arguments: tuple = None
+    algebra: Algebra = field(init=False, repr=False)
+
+    def __post_init__(self):
+        self.algebra = self.operator.algebra
+
+    @cached_property
+    def arguments(self) -> tuple:
+        """
+        What this Map has for each argument of its function: the
+        declared type of an open argument, or the value of a curried
+        one.
+        """
+        # Read from the hints at first use, so a hint that does not resolve raises there and not when the operator is added.
+        if self._arguments is not None:
+            return self._arguments
+        return tuple(hint[0] if isinstance(hint, tuple) else hint for hint in self.operator._hints.values())
+
+    @cached_property
+    def arity(self) -> int:
+        """ The number of open arguments. """
+        return len(_open_types(self))
+
+    @cached_property
+    def codes(self) -> OperatorDict:
+        """
+        The code of this Map for each set of types and keys of its open
+        arguments. That of a curried Map holds what it needs of the
+        curried arguments, so it has an OperatorDict of its own.
+        """
+        return replace(self.operator, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in)) if _curried_values(self) else self.operator
+
+    def __getitem__(self, mvs) -> CompiledExpression:
+        return self.codes[mvs]
+
+    def __repr__(self):
+        output = _resolved_signature(self.operator.codegen).return_annotation
+        arguments = (a.__name__ if isinstance(a, MultiVectorType) else string.ascii_lowercase[i] for i, a in enumerate(self.arguments))
+        return _print_template(self.operator).format(*arguments) + (f' -> {output.__name__}' if output not in (inspect.Signature.empty, self.algebra.mvtype) else '')
+
+    def __call__(self, *args):
+        # Multivectors and plain numbers first and a list comprehension, which is inlined, because this is the hot path.
+        if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):
+            return self.codes(*args)
+        return _bind_arguments(self, *args)
 
     def __pow__(self, power):
         """ This Map applied :code:`power` times to its own output. """
         if power != int(power) or power < 0:
             raise ValueError(f'A Map can only be raised to a non-negative integer, not {power}.')
         if power == 0:
-            return symbolic_map(self.algebra, 'identity({0})', lambda a: a, [self.algebra.mvtype])
+            return _map_of_function(self.algebra, 'identity({0})', lambda a: a, [self.algebra.mvtype])
         return reduce(lambda composition, _: self(composition), range(power - 1), self)
-
-    @cached_property
-    def ismultilinear(self) -> bool:
-        """
-        Whether this Map is linear in each open argument. Curried arguments are symbols here, so the answer does not depend on their value.
-        A fixed component of a declared type counts as the one factor of its argument, so for such a type this means multilinear in homogeneous coordinates.
-        """
-        return kernel_entries_of(self)[1] is not None if self._splits else symbolic(self).ismultilinear
 
     @cached_property
     def kernel(self) -> MultiVector:
@@ -217,16 +404,19 @@ class OperatorDict(BinaryOperators, Mapping):
         The coefficients of this Map on the basis blades of its inputs, as a multivector of its output type with one axis per input, followed by those of its :attr:`shape`.
         An input axis covers the whole layout of that input, fixed components included, while the multivector holds the free components of the output.
         Its entries are the curried coefficients of this Map, so they are whatever the coefficients of the curried arguments are.
+
+        :raises TypeError: If this Map is not linear in each open
+            argument. Curried arguments are symbols in this check, so it
+            does not depend on their value. A fixed component of a
+            declared type counts as the one factor of its argument, so
+            for such a type this means multilinear in homogeneous
+            coordinates.
         """
-        if not self._splits:
-            return symbolic(self).kernel
-        split, entries = kernel_entries_of(self)
-        if entries is None:
-            raise TypeError(f'{self!r} is not multilinear, so it has no kernel.')
-        coefficients = curried_coefficients(self, split)
+        factors, entries = _kernel_factors_and_entries(self)
+        coefficients = _curried_coefficients(self, factors)
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
-        mvtype, out = split.code.mvtype, {key: i for i, key in enumerate(split.code.keys_out)}
+        mvtype, out = factors.code.mvtype, {key: i for i, key in enumerate(factors.code.keys_out)}
 
         def axis(position, lengths):
             if lengths:
@@ -234,21 +424,22 @@ class OperatorDict(BinaryOperators, Mapping):
             number, i = entries.get(position, (0, None))
             return zero + (number if i is None else number * coefficients[i])
 
-        lengths = [len(layout_keys(self.algebra, mvtype)) for mvtype in open_types(self)]
-        keys = mvtype.sanitize_keys_grades(self.algebra, full_layout=False) if mvtype in self.algebra._type_layouts else split.code.keys_out
-        return mvtype.fromkeysvalues(self.algebra, keys, [axis((out.get(key),), lengths) for key in keys], values_asarray=self.values_asarray)
+        lengths = [len(_layout_keys(self.algebra, mvtype)) for mvtype in _open_types(self)]
+        keys = mvtype.sanitize_keys_grades(self.algebra, full_layout=False) if mvtype in self.algebra._type_layouts else factors.code.keys_out
+        return mvtype.fromkeysvalues(self.algebra, keys, [axis((out.get(key),), lengths) for key in keys], values_asarray=self.operator.values_asarray)
 
     @property
     def shape(self) -> Shape:
         """ The broadcast of the shapes of the curried arguments, which is the shape of the output for inputs without a shape. """
-        return Shape(batch(self), declared_code(self).mvtype)
+        return Shape(_batch_shape(self), _code_for_declared_types(self).mvtype)
 
     @cached_property
-    def outermorphism(self) -> OperatorDict:
+    def outermorphism(self) -> Map:
         """ The extension of this linear Map from vectors to vectors to all grades, such that :code:`f.outermorphism(a ^ b) == f(a) ^ f(b)`. """
-        if open_types(self) != (Vector,) or not self.ismultilinear or not set(declared_code(self).keys_out) <= set(layout_keys(self.algebra, Vector)):
-            raise TypeError(f'{self!r} is not a linear Map from vectors to vectors, so it has no outermorphism.')
-        algebra, position = self.algebra, self._arguments.index(Vector)
+        if _open_types(self) != (Vector,) or not set(_code_for_declared_types(self).keys_out) <= set(_layout_keys(self.algebra, Vector)):
+            raise TypeError(f'{self!r} is not a Map from vectors to vectors, so it has no outermorphism.')
+        _kernel_factors_and_entries(self)  # A Map that is not linear raises here.
+        algebra, operator, position = self.algebra, self.operator, self.arguments.index(Vector)
 
         def outermorphism(*mvs):
             images = {}
@@ -257,313 +448,263 @@ class OperatorDict(BinaryOperators, Mapping):
                 """ The wedge of the images of the basis vectors of a blade, in the order of its name, in which its coefficient is given. """
                 for digit in blade[1:]:
                     if digit not in images:
-                        images[digit] = self.codegen(*mvs[:position], algebra.blades[f'e{digit}'].asmvtype(), *mvs[position + 1:])
+                        images[digit] = operator.codegen(*mvs[:position], algebra.blades[f'e{digit}'].asmvtype(), *mvs[position + 1:])
                 return reduce(ops.op, (images[digit] for digit in blade[1:]), ops.scalar(algebra, 1))
 
             blades = (ops.gp(ops.scalar(algebra, coefficient), image(algebra.bin2canon[key])) for key, coefficient in mvs[position].items())
             return reduce(ops.add, blades, ops.dict_to_multivector({}, algebra))
 
-        root = once(self, ('outermorphism', position), lambda: symbolic_map(algebra, f'outermorphism({pattern(self)})', outermorphism, self.codegen_input_types.values(), **options(self)))
-        return derive(root, tuple(algebra.mvtype if a is Vector else a for a in self._arguments))
+        root = _cached(operator._maps, ('outermorphism', position), lambda: _map_of_function(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator._hints.values(), **_codegen_options(operator)))
+        return _with_arguments(root, tuple(algebra.mvtype if a is Vector else a for a in self.arguments))
 
 
-class UnaryOperatorDict(OperatorDict):
-    """ An OperatorDict of one argument, which takes a multivector where an OperatorDict takes a tuple of them. """
-    def __contains__(self, mv: MultiVector):
-        return super().__contains__((mv,))
-
-    def __getitem__(self, mv: MultiVector):
-        return super().__getitem__((mv,))
-
-    def __call__(self, mv=None):
-        # A plain call on one numeric multivector, without what a call does for several arguments, because every operator call counts.
-        if not isinstance(mv, MultiVector) or mv.issymbolic:
-            return super().__call__(mv)
-        types_in = ((type(mv), mv.keys()),)
-        return (self.operator_dict.get(types_in) or code_of(self, types_in, [mv.shape]))(mv)
+def _print_template(operator: OperatorDict) -> str:
+    """
+    How the Map of an operator prints, with a placeholder for each
+    argument. A composition nests the templates of its operands in it.
+    """
+    return operator.name if '{' in operator.name else f"{operator.name}({', '.join('{%d}' % i for i in range(len(operator._hints)))})"
 
 
-class Registry(OperatorDict):
-    """ An OperatorDict that records the operators its function calls instead of running it symbolically. """
-    _splits = False
-
-    def _generate(self, types_in, shapes_in) -> CompiledExpression:
-        return do_compile(self.codegen, *self.make_symbolic_mvs(types_in, shapes_in), name=self.name, wrapper=self.wrapper, values_asarray=self.values_asarray)
-
-    def _evaluate(self, mvs):
-        return self[mvs](*mvs)
-
-    def _make_symbolic_mv(self, name, keys, shape, mvtype, mvtypehint) -> TapeRecorder:
-        depth = mvtypehint[1] if isinstance(mvtypehint, tuple) else 0  # Must come from the type-hint.
-        if depth is None: depth = shape[1]  # If the type hint was MultiVector[None] than the depth should be taken from the input
-        if not depth:
-            return TapeRecorder.fromname(self.algebra, name, keys, mvtype=mvtype)
-        return TapeRecorder.fromname(self.algebra, name, keys, mvtype=mvtype, shape=(depth,))
-
-
-class Direct(OperatorDict):
-    """ An OperatorDict of a large algebra, which runs its function directly on the multivectors, because generating code is too costly there. """
-    _splits = False
-    _scalar_type = MultiVector
-
-    @cached_property
-    def _wrapped(self) -> Callable:
-        return self.wrapper(self.codegen) if self.wrapper else self.codegen
-
-    def _evaluate(self, mvs):
-        res = self._wrapped(*merged(self, mvs))
-        return res.asmvtype(self.algebra.mvtype) if isinstance(res, MultiVector) else res
-
-    def _generate(self, types_in, shapes_in) -> CompiledExpression:
-        """ The function as code on values, which gives every component of the algebra because the keys of the output are not known in advance. Only the shape of a Map uses it. """
-        keys_out = tuple(self.algebra.canon2bin.values())
-
-        def func(*values_in):
-            res = dict(self.codegen(*(mvtype.fromkeysvalues(self.algebra, keys, values, raw=True) for (mvtype, keys), values in zip(types_in, values_in))).items())
-            return [res.get(key, 0) for key in keys_out]
-
-        return CompiledExpression(self.algebra, keys_out, func, self.algebra.mvtype, wrapped_func=func)
-
-
-def signature(codegen) -> inspect.Signature:
-    # A hint written as a string is the type it names in the module of the function. The built-ins only import MultiVector for type checkers.
-    return inspect.signature(codegen, eval_str=True, locals={'MultiVector': MultiVector})
-
-
-def options(f: OperatorDict) -> dict:
-    return dict(name=f.name, lambdifier=f.lambdifier, lambdifier_kwargs=f.lambdifier_kwargs, wrapper=f.wrapper, values_asarray=f.values_asarray)
-
-
-def pattern(f: OperatorDict) -> str:
-    """ How a Map prints, with a placeholder for each argument. """
-    return f.name if '{' in f.name else f"{f.name}({', '.join('{%d}' % i for i in range(len(f._arguments)))})"
-
-
-def open_types(f: OperatorDict) -> tuple[type]:
+def _open_types(f: Map) -> tuple[type]:
     """ The declared types of the open arguments. """
-    return tuple(a for a in f._arguments if isinstance(a, MultiVectorType))
+    return tuple(a for a in f.arguments if isinstance(a, MultiVectorType))
 
 
-def curried(f: OperatorDict) -> dict[int, MultiVector]:
+def _curried_values(f: Map) -> dict[int, MultiVector]:
     """ The values of the curried arguments by their position. """
-    return {i: a for i, a in enumerate(f._arguments) if not isinstance(a, MultiVectorType)}
+    return {i: a for i, a in enumerate(f.arguments) if not isinstance(a, MultiVectorType)}
 
 
-def merged(f: OperatorDict, given, of=lambda mv: mv) -> tuple:
-    """ One item per argument: those in :code:`given` for the open arguments, and :code:`of` its value for a curried one. """
+def _with_curried(f: Map, given, of=lambda mv: mv) -> tuple:
+    """
+    One item per argument of the operator of :code:`f`: those in
+    :code:`given` for the open arguments, and :code:`of` its value for a
+    curried one.
+    """
     given = iter(given)
-    return tuple(next(given) if isinstance(a, MultiVectorType) else of(a) for a in f._arguments)
+    return tuple(next(given) if isinstance(a, MultiVectorType) else of(a) for a in f.arguments)
 
 
-def once(f: OperatorDict, key, make):
-    """ What :code:`make` gives, made once per root. It may only depend on :code:`key` and on what a Map shares with its root. """
-    made = f._root._made
-    if key not in made:
-        made[key] = make()
-    return made[key]
-
-
-def simplified(mv: MultiVector) -> MultiVector:
-    """ :code:`mv` with the :code:`simp_func` of its algebra applied to its coefficients. Those that simplify to zero are dropped, unless we are in full_layout mode. """
-    if mv.algebra.full_layout:
-        return mv.map(mv.algebra.simp_func)
-    return mv.filter(mv.algebra.simp_func, map=True)
-
-
-def sanitized(f: OperatorDict, mvs) -> list[MultiVector]:
-    """ If an input is expected to be a MultiVector but is not, cast it to a scalar. """
-    mvs = [mv if isinstance(mv, MultiVector) else f._scalar_type.fromkeysvalues(f.algebra, (0,), [mv]) for mv in mvs]
-    for mv in mvs[1:]:
-        if mvs[0].algebra != mv.algebra:
-            raise AlgebraError("Cannot multiply elements of different algebra's.")
-    return mvs
-
-
-def code_of(f: OperatorDict, types_in, shapes_in) -> CompiledExpression:
-    if types_in not in f.operator_dict:
-        f.operator_dict[types_in] = curried_code(f, types_in, shapes_in) if curried(f) else f._generate(types_in, shapes_in)
-    return f.operator_dict[types_in]
-
-
-def curried_code(f: OperatorDict, types_in, shapes_in) -> CompiledExpression:
+def _currying_cache_for(f: Map, types_in, shapes_in) -> CurryingCache:
     """
-    The code of a curried Map for these types and keys of the open arguments, which holds what it needs of the curried ones.
-    For a Map that splits those are the curried coefficients, calculated here, and otherwise their values, placed between the open arguments.
+    The :class:`CurryingCache` of the operator of a Map for these types
+    and keys of its open arguments and those of its curried ones.
     """
-    if f._splits:
-        split = curried_split(f, types_in, shapes_in)
-        code, coefficients = split.code, curried_coefficients(f, split)
+    types = _with_curried(f, types_in, _type_and_keys)
+    return _cached(f.operator._currying_caches, types, lambda: CurryingCache(f.operator, types, _with_curried(f, shapes_in, lambda mv: mv.shape)))
+
+
+def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
+    """
+    The :code:`code_generator` of a curried Map: its code for these
+    types and keys of the open arguments, which holds what it needs of
+    the curried ones. For an operator that factors those are the curried
+    coefficients, calculated here, and otherwise their values, placed
+    between the open arguments.
+    """
+    if _factors_when_curried(f.operator):
+        factors = _currying_cache_for(f, types_in, shapes_in).factor(tuple(_curried_values(f)))
+        code, coefficients = factors.code, _curried_coefficients(f, factors)
         held = lambda func: partial(func, coefficients)
     else:
-        code = code_of(f._root, merged(f, types_in, typekeys), merged(f, shapes_in, lambda mv: mv.shape))
-        held = lambda func: lambda *values_in: func(*merged(f, values_in, lambda mv: mv.values()))
-    return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(getattr(code, callee(f))))
+        code = _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: mv.shape))
+        of = (lambda mv: mv) if isinstance(code, DirectExpression) else (lambda mv: mv.values())
+        held = lambda func: lambda *given: func(*_with_curried(f, given, of))
+    return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(getattr(code, _curried_func_name(f))))
 
 
-def curried_split(f: OperatorDict, types_in, shapes_in) -> Curried:
-    """ The code that calculates the curried coefficients and the code that takes them, for these open arguments. The root keeps both, so currying a new value with the same keys generates nothing. """
-    types = merged(f, types_in, typekeys)
-    mvs = lambda: f.make_symbolic_mvs(types, merged(f, shapes_in, lambda mv: mv.shape))
-    return once(f, ('curried', tuple(curried(f)), types), lambda: do_compile_curried(f.codegen, *mvs(), curried=tuple(curried(f)), **options(f)))
+def _curried_coefficients(f: Map, factors: CurriedCode) -> list:
+    """
+    The curried coefficients of the values of the curried arguments of
+    :code:`f`, which its code and its kernel take.
+    """
+    return getattr(factors.coefficients, _curried_func_name(f))(*(mv.values() for mv in _curried_values(f).values()))
 
 
-def curried_coefficients(f: OperatorDict, split: Curried) -> list:
-    return getattr(split.coefficients, callee(f))(*(mv.values() for mv in curried(f).values()))
-
-
-def callee(f: OperatorDict) -> str:
+def _curried_func_name(f: Map) -> str:
     """ Which function of its code a curried Map runs: symbols do not go through the wrapper, as in :class:`~kingdon.codegen.CompiledExpression`. """
-    return 'func' if any(mv.issymbolic for mv in curried(f).values()) else 'wrapped_func'
+    return 'func' if any(mv.issymbolic for mv in _curried_values(f).values()) else 'wrapped_func'
 
 
-def bind(f: OperatorDict, args):
-    """ What a call gives that does not evaluate a Map: tapes record it, a Map composes with it, a type specializes it and a value curries it, while :code:`None` skips an argument. """
-    if len(args) > f._arity:
-        raise TypeError(f'{f!r} takes {f._arity} arguments, but was given {len(args)}.')
+@resolve_and_expand
+def _bind_arguments(f: Map, *args):
+    """
+    A call of a Map that is not on multivectors alone: tapes record the
+    Map, a Map composes with it, a type specializes it and a value
+    curries it, while :code:`None` skips an argument. With a number for
+    every open argument it is evaluated.
+    """
+    if len(args) > f.arity:
+        raise TypeError(f'{f!r} takes {f.arity} arguments, but was given {len(args)}.')
     if any(isinstance(arg, TapeRecorder) for arg in args):
-        return record(f, args)
-    if any(isinstance(arg, OperatorDict) for arg in args):
-        return compose(f, args)
+        return _record_on_tape(f, args)
+    if any(isinstance(arg, Map) for arg in args):
+        return _compose(f, args)
+    if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
+        return f.codes(*args)
     args = iter(args)
-    return derive(f, tuple(bound(f, a, next(args, None)) if isinstance(a, MultiVectorType) else a for a in f._arguments))
+    return _with_arguments(f, tuple(_bind_argument(f.algebra, a, next(args, None)) if isinstance(a, MultiVectorType) else a for a in f.arguments))
 
 
-def bound(f: OperatorDict, declared: type, arg):
-    """ What an open argument of the :code:`declared` type becomes when it is given :code:`arg`. """
+def _bind_argument(algebra, declared: type, arg):
+    """
+    What an open argument of the :code:`declared` type becomes when it
+    is given :code:`arg`: still open for a type or :code:`None`, curried
+    for a value.
+    """
     if arg is None:
         return declared
     if isinstance(arg, MultiVectorType):
         return arg
-    mv, = sanitized(f, [arg])
-    if mv.algebra != f.algebra:
+    mv = arg if isinstance(arg, MultiVector) else Scalar.fromkeysvalues(algebra, (0,), [arg])
+    if mv.algebra != algebra:
         raise AlgebraError("Cannot multiply elements of different algebra's.")
     # Times one copies an array, keeps a tensor in its autograd graph and is the same number or symbol, so the Map keeps the value it was given.
     return mv.map(lambda v: v * 1)
 
 
-def derive(f: OperatorDict, arguments: tuple) -> OperatorDict:
-    """ The Map with the code of :code:`f` and these :attr:`_arguments`. Without curried arguments it is a specialization, which shares the compile cache of the root and is the same Map every time. """
-    if all(new is old for new, old in zip(arguments, f._arguments)):
+def _with_arguments(f: Map, arguments: tuple) -> Map:
+    """
+    The Map of the operator of :code:`f` with these arguments. Without
+    curried arguments it is a specialization, which is the same Map
+    every time.
+    """
+    if all(new is old for new, old in zip(arguments, f.arguments)):
         return f
-    new = replace(f, _given=arguments)
-    if curried(new):
-        batch(new)  # Curried arguments that do not broadcast raise here.
-        return new
-    new.operator_dict = f.operator_dict
-    return once(f, ('specialization', arguments), lambda: new)
+    if all(isinstance(a, MultiVectorType) for a in arguments):
+        return _cached(f.operator._maps, arguments, lambda: Map(f.operator, arguments))
+    new = Map(f.operator, arguments)
+    _batch_shape(new)  # Curried arguments that do not broadcast raise here.
+    return new
 
 
-def record(f: OperatorDict, args) -> TapeRecorder:
-    """ The tape of a Map on tapes, which calls its code by a name of its own in the namespace of the algebra. """
-    tapes = [arg if isinstance(arg, TapeRecorder) else constant(f.algebra, arg) for arg in args]
-    code = code_of(f, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
+def _record_on_tape(f: Map, args) -> TapeRecorder:
+    """
+    The tape of a Map on tapes, for a function added with
+    :code:`symbolic=False` that calls it. It calls the code of the Map
+    by a name of its own in the namespace of the algebra. Any other
+    argument is a value that the recorded function uses: a number is
+    written into the code, and the values of a multivector are kept in
+    the namespace of the algebra.
+    """
+    algebra, tapes = f.algebra, []
+    for arg in args:
+        if isinstance(arg, MultiVector):
+            algebra.numspace[constant := f'constant{len(algebra.numspace)}'] = arg.values()
+            arg = TapeRecorder(algebra, constant, arg.keys(), type(arg))
+        tapes.append(arg if isinstance(arg, TapeRecorder) else TapeRecorder(algebra, f'({arg},)', (0,), Scalar))
+    code = _code_for(f.codes, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
     name = code.func.__name__
-    while f.algebra.numspace.setdefault(name, code.wrapped_func) is not code.wrapped_func:
+    while algebra.numspace.setdefault(name, code.wrapped_func) is not code.wrapped_func:
         name += '_'
-    return TapeRecorder(f.algebra, f"{name}({', '.join(tape.expr for tape in tapes)})", code.keys_out, code.mvtype)
+    return TapeRecorder(algebra, f"{name}({', '.join(tape.expr for tape in tapes)})", code.keys_out, code.mvtype)
 
 
-def constant(algebra, value) -> TapeRecorder:
-    """ A value that a recorded function uses, as a tape. A number is written into the code, and the values of a multivector are kept in the namespace of the algebra. """
-    if not isinstance(value, MultiVector):
-        return TapeRecorder(algebra, f'({value},)', (0,), Scalar)
-    name = f'constant{len(algebra.numspace)}'
-    algebra.numspace[name] = value.values()
-    return TapeRecorder(algebra, name, value.keys(), type(value))
-
-
-def compose(f: OperatorDict, args) -> OperatorDict:
+def _compose(f: Map, args) -> Map:
     """
-    :code:`f` on the outputs of the Maps in :code:`args`, as the Map of a new function.
-    Its arguments are those of the Map operands, in order, in place of the argument they are given for.
-    The exception is a Map that :attr:`shares`, in which the second Map operand takes the open arguments of the first.
+    :code:`f` on the outputs of the Maps in :code:`args`, as the Map of
+    a new function, which generates code for the whole composition at
+    once. Its arguments are those of the Map operands, in order, in
+    place of the argument they are given for. The exception is an
+    operator that :attr:`~OperatorDict.shares`, in which the second Map
+    operand takes the open arguments of the first.
     """
-    if isinstance(f, UnaryOperatorDict) or isinstance(f, Direct) and len(f._arguments) == 1:
-        raise TypeError(f'{f.name} of a Map means that operation on the Map itself, which does not exist yet.')
-    # The plan says where each argument of f comes from: an argument of the new function, or a Map operand on several of them.
+    operator = f.operator
+    if isinstance(operator, UnaryOperatorDict):
+        raise TypeError(f'{operator.name} of a Map means that operation on the Map itself, which does not exist yet.')
+    # The plan says where each argument of f comes from: an argument of the new function, or the operator of a Map operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
-    for declared, hint in zip(f._arguments, f.codegen_input_types.values()):
+    for declared, hint in zip(f.arguments, operator._hints.values()):
         arg = next(args, None) if isinstance(declared, MultiVectorType) else declared
-        if not isinstance(arg, OperatorDict):
+        if not isinstance(arg, Map):
             plan.append((None, (len(arguments),)))
             hints.append(hint)
-            arguments.append(bound(f, declared, arg) if isinstance(declared, MultiVectorType) else arg)
+            arguments.append(_bind_argument(f.algebra, declared, arg) if isinstance(declared, MultiVectorType) else arg)
             continue
-        if shared is not None and len(shared) != arg._arity:
+        if shared is not None and len(shared) != arg.arity:
             raise TypeError(f'{arg!r} needs {len(shared)} open arguments to share them in a sum.')
         share, indices = iter(shared or ()), []
-        for a, hint in zip(arg._arguments, arg.codegen_input_types.values()):
+        for a, hint in zip(arg.arguments, arg.operator._hints.values()):
             i = next(share, None) if isinstance(a, MultiVectorType) else None
             if i is None:
                 i = len(arguments)
                 hints.append(hint)
                 arguments.append(a)
             indices.append(i)
-        if f.shares and shared is None:
+        if operator.shares and shared is None:
             shared = [i for i in indices if isinstance(arguments[i], MultiVectorType)]
-        plan.append((arg._root, tuple(indices)))
+        plan.append((arg.operator, tuple(indices)))
 
     def composition(*mvs):
-        return f.codegen(*(mvs[indices[0]] if operand is None else operand.codegen(*(mvs[i] for i in indices)) for operand, indices in plan))
+        return operator.codegen(*(mvs[indices[0]] if operand is None else operand.codegen(*(mvs[i] for i in indices)) for operand, indices in plan))
 
     placeholders = lambda indices: ('{%d}' % i for i in indices)
-    template = lambda: pattern(f).format(*(next(placeholders(indices)) if operand is None else pattern(operand).format(*placeholders(indices)) for operand, indices in plan))
-    # A Map is not hashable, and the plan keeps its operands alive.
+    template = lambda: _print_template(operator).format(*(next(placeholders(indices)) if operand is None else _print_template(operand).format(*placeholders(indices)) for operand, indices in plan))
+    # An OperatorDict is not hashable, and the plan keeps the operands alive.
     key = 'composition', *((id(operand), indices) for operand, indices in plan)
-    return derive(once(f, key, lambda: symbolic_map(f.algebra, template(), composition, hints, **options(f))), tuple(arguments))
+    return _with_arguments(_cached(operator._maps, key, lambda: _map_of_function(f.algebra, template(), composition, hints, **_codegen_options(operator))), tuple(arguments))
 
 
-def symbolic(f: OperatorDict) -> OperatorDict:
-    """ The Map of the function of :code:`f` on symbols, which is what tells whether a Map that does not split is multilinear and gives its kernel. """
-    return derive(once(f, 'symbolic', lambda: OperatorDict(codegen=f.codegen, algebra=f.algebra, codegen_symbolcls=RationalPolynomial.fromname, **options(f))), f._arguments)
+def _declared_types_and_keys(f: Map) -> tuple:
+    """
+    The declared types of the open arguments with the keys of their
+    whole layout, for which the output type, the shape and the kernel of
+    a Map are found.
+    """
+    return tuple((mvtype, mvtype.sanitize_keys_grades(f.algebra, full_layout=False)) for mvtype in _open_types(f))
 
 
-def declared_types(f: OperatorDict) -> tuple:
-    return tuple((mvtype, mvtype.sanitize_keys_grades(f.algebra, full_layout=False)) for mvtype in open_types(f))
-
-
-def declared_code(f: OperatorDict) -> CompiledExpression:
+def _code_for_declared_types(f: Map) -> CompiledExpression:
     """ The code for the whole layout of the declared types, which says what a Map returns. No curried coefficients are calculated for it. """
-    types_in, shapes_in = declared_types(f), ((),) * f._arity
-    if f._splits and curried(f):
-        return curried_split(f, types_in, shapes_in).code
-    return code_of(f._root, merged(f, types_in, typekeys), merged(f, shapes_in, lambda mv: ()))
+    types_in, shapes_in = _declared_types_and_keys(f), ((),) * f.arity
+    if _factors_when_curried(f.operator) and _curried_values(f):
+        return _currying_cache_for(f, types_in, shapes_in).factor(tuple(_curried_values(f))).code
+    return _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: ()))
 
 
-def kernel_entries_of(f: OperatorDict) -> tuple[Curried, dict | None]:
-    """ The split for the declared types of the open arguments, fixed components included, and the entries of the kernel that it gives, see :func:`~kingdon.codegen.kernel_entries`. """
-    types, algebra = declared_types(f), f.algebra
-    split = curried_split(f, types, ((),) * f._arity)
-
-    def entries():
-        layouts = [layout_keys(algebra, mvtype) for mvtype in open_types(f)]
-        axes = [{symbol: layout.index(key) for symbol, key in zip(symbols, keys)} for symbols, layout, (_, keys) in zip(split.symbols, layouts, types)]
-        fixed = [next(((i, v) for i, v in enumerate(algebra._type_layouts.get(mvtype, {}).values()) if v != ...), None) for mvtype in open_types(f)]
-        return kernel_entries(split.exprs, split.names, axes, fixed)
-
-    return split, once(f, ('kernel', tuple(curried(f)), types), entries)
+def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
+    """
+    For :attr:`Map.kernel`: the factors for the whole layout of the
+    declared types of the open arguments, fixed components included, and
+    the entries of the kernel that they give.
+    """
+    cache, positions = _currying_cache_for(f, _declared_types_and_keys(f), ((),) * f.arity), tuple(_curried_values(f))
+    if (entries := cache.kernel_entries(positions)) is None:
+        raise TypeError(f'{f!r} is not multilinear, so it has no kernel.')
+    return cache.factor(positions), entries
 
 
-def batch(f: OperatorDict) -> tuple[int]:
+def _batch_shape(f: Map) -> tuple[int]:
     """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
-    axes = [hinted_axes(hint) for hint in f.codegen_input_types.values()]
-    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in curried(f).items()))
+    # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
+    axes = [0 if not isinstance(hint, tuple) else len(hint[1]) if isinstance(hint[1], tuple) else 1 for hint in f.operator._hints.values()]
+    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in _curried_values(f).items()))
 
 
-def symbolic_map(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> OperatorDict:
-    """ The Map of a Python function on symbolic multivectors, one for each of :code:`hints`. """
+def _map_of_function(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> Map:
+    """
+    The Map of a Python function on symbolic multivectors, one for each
+    of :code:`hints`, which prints as :code:`template`. Compositions,
+    outermorphisms and kernels are Maps of such functions.
+    """
     # A name with a separator, so no two arguments can give the same symbol.
     parameters = [inspect.Parameter(f'x{i}_', inspect.Parameter.POSITIONAL_ONLY, annotation=hint) for i, hint in enumerate(hints)]
     function.__signature__ = inspect.Signature(parameters, return_annotation=output)
-    return OperatorDict(**{**options, 'name': template}, codegen=function, algebra=algebra, codegen_symbolcls=RationalPolynomial.fromname)
+    return Map(OperatorDict(template, function, algebra, codegen_symbolcls=RationalPolynomial.fromname, **options))
 
 
-def contraction(algebra, output: type, inputs: tuple[type]) -> OperatorDict:
+def _evaluation_map(algebra, output: type, inputs: tuple[type]) -> Map:
     """
-    The Map that contracts its first argument, a kernel of the :code:`output` type, with multivectors of the :code:`inputs` types.
-    An axis of the kernel follows the layout of its input type, fixed components included. With fewer inputs than the kernel has axes, the other axes stay on the result.
+    The evaluation map behind calling a multivector as a kernel, see
+    :meth:`~kingdon.multivector.MultiVector.__call__`: it contracts its
+    first argument, a kernel of the :code:`output` type, with
+    multivectors of the :code:`inputs` types. An axis of the kernel
+    follows the layout of its input type, fixed components included.
+    With fewer inputs than the kernel has axes, the other axes stay on
+    the result.
     """
-    layouts = [[algebra.bin2canon[key] for key in layout_keys(algebra, mvtype)] for mvtype in inputs]
+    layouts = [[algebra.bin2canon[key] for key in _layout_keys(algebra, mvtype)] for mvtype in inputs]
 
     def kernel(k, *mvs):
         def contract(entries, axes):
@@ -576,5 +717,4 @@ def contraction(algebra, output: type, inputs: tuple[type]) -> OperatorDict:
         return k.fromkeysvalues(algebra, k.keys(), [contract(entries, axes) for entries in k.values()], raw=True)
 
     template = f"kernel({', '.join('{%d}' % (i + 1) for i in range(len(inputs)))})"
-    return symbolic_map(algebra, template, kernel, [MultiVector[tuple(map(len, layouts))], *inputs], output)
-
+    return _map_of_function(algebra, template, kernel, [MultiVector[tuple(map(len, layouts))], *inputs], output)

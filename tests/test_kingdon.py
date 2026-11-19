@@ -911,7 +911,7 @@ def test_compile_operator_existence(symbolic):
     operators = alg.registry.copy()
     for op_name, op_dict in operators.items():
         if op_name == 'sqrt': continue  # Do not agree because one actually does the sqrt while the other postpones.
-        if isinstance(op_dict, UnaryOperatorDict):
+        if isinstance(op_dict.operator, UnaryOperatorDict):
             def myfunc(x):
                 return getattr(x, op_name)()
 
@@ -953,9 +953,9 @@ def test_compile_basics(symbolic):
         uv = add(u, v)
         return square(uv) + double(u)
 
-    assert square(u) == square.codegen(u)
-    assert double(u) == double.codegen(u)
-    assert add(u, v) == add.codegen(u, v)
+    assert square(u) == square.operator.codegen(u)
+    assert double(u) == double.operator.codegen(u)
+    assert add(u, v) == add.operator.codegen(u, v)
     assert grade_select(u) == u.grade(1, 2)
     assert not (coupled(u, v) - ((u + v) ** 2 + 2 * u))
 
@@ -1294,7 +1294,7 @@ def test_large():
         if op_name in ['proj', 'sw']:
             continue # These are defined in terms of other operators and thus do not have to be tested separately.
 
-        if isinstance(op_small, UnaryOperatorDict):
+        if isinstance(op_small.operator, UnaryOperatorDict):
             xy_large = op_large(x)
             xy_small = op_small(x)
         else:

@@ -66,8 +66,8 @@ def g(b, c):
 def h(a, c):
     return a * x * c
 ```
-Kingdon keeps ``x`` symbolic and splits the result in two: the parts that use only ``x`` are calculated once, and the parts that use the remaining arguments are calculated in every call.
-This works with any symbol class selected through ``codegen_symbolcls``.
+Kingdon keeps ``x`` symbolic and factors the result in two: the parts that use only ``x`` are calculated once, and the parts that use the remaining arguments are calculated in every call.
+An operator with a ``codegen_symbolcls`` of its own cannot be factored, like one with ``symbolic=False``, see below.
 For a rotation ``R = r + s e12`` in ``Algebra(2)``, the generated code of ``alg.sw(R)`` reads ``e1: K0*y2 + K1*y1`` and ``e2: K1*y2 - K0*y1``, where the curried coefficients ``K0`` and ``K1`` are calculated once.
 This is only faster when ``x`` enters the operation non-linearly, as the ``R`` in ``R >> y`` does.
 For ``x * y`` there is nothing to calculate in advance.
@@ -75,28 +75,22 @@ For ``x * y`` there is nothing to calculate in advance.
 The code is compiled once per type of ``x``, not per value, so currying ``f`` with many different vectors, such as ``[f(x) for x in xs]``, compiles only once; each new ``x`` only calculates its own coefficients.
 The values of ``x`` may be numbers, arrays or symbols.
 ``g`` stores a copy of ``x``, so changing ``x`` afterwards does not change ``g``; curry again to use the new value.
-An operator with ``symbolic=False`` cannot be split, so ``f(x)`` only stores ``x`` and passes it on when the result is called; nothing is calculated in advance.
+An operator with ``symbolic=False`` cannot be factored, so ``f(x)`` only stores ``x`` and passes it on when the result is called; nothing is calculated in advance.
 With either ``symbolic=True`` or ``symbolic=False``, the result follows the Map API.
 
 ### Checking for linearity
 Because maps are compiled symbolically, kingdon can check linearity from the degree of each symbol in the result.
-This is ``f.ismultilinear``. It is computed the first time you access it and then cached.
-For a curried map it checks linearity only in the arguments that are still open, so ``alg.sw(R).ismultilinear`` is ``True`` even though ``R`` enters quadratically.
+It does so the first time you ask for ``f.kernel``, which only a multilinear map has.
+For a curried map it checks linearity only in the arguments that are still open, so ``alg.sw(R)`` is multilinear even though ``R`` enters quadratically.
 The curried values are replaced by symbols for this check, so the answer does not depend on the particular value: ``alg.add(x)`` is not linear, even when ``x`` happens to be zero.
 The fixed components of the declared types stay fixed in this check, and a fixed component counts as the one factor of its argument. So in 2DPGA ``pga.div(Point, Point)`` is multilinear: the denominator of ``p / q`` is the fixed component of ``q``, which is ``1``.
 For a type with a fixed component, multilinear therefore means multilinear in homogeneous coordinates: in the whole layout, which is affine in the free components. ``pga.add(Point, Point)`` is multilinear too, since on points ``p + q`` equals the bilinear ``q12*p + p12*q``, while ``pga.add`` and ``pga.add(Vector, Vector)`` are not.
-```py
->>> f.ismultilinear
-True
->>> alg.add.ismultilinear
-False
-```
 
 ### Kernel of a Map
 ``f.kernel`` holds the coefficient of the map for every combination of input basis blades.
 It is computed the first time you access it, and covers every blade of each input type, not just the keys of a particular instance.
 An input axis includes the fixed components of its type, and a term without a coefficient of some input belongs to the fixed component of that input.
-If ``f.ismultilinear`` is ``False``, ``f.kernel`` raises ``TypeError``. So ``a * b + c`` has no kernel.
+If ``f`` is not multilinear, ``f.kernel`` raises ``TypeError``. So ``a * b + c`` has no kernel.
 It is a multivector of the output type, with one axis per input:
 
 ```py
@@ -269,7 +263,7 @@ For the same reason nothing checks that the axes fit the arguments.
 A linear map ``f: Vector -> Vector`` can be extended to other grades, through its outermorphism: ``f(a ^ b) == f(a) ^ f(b)``.
 The outermorphism of ``f`` is constructed by calling ``f.outermorphism``, which is a new map ``outermorphism(f): MultiVector -> MultiVector``.
 This is the opposite of a specialization: the map is generalized to more types instead of fewer.
-The outermorphism is the one place where kingdon enforces a type: if the open argument of ``f`` is not declared ``Vector``, if ``f.ismultilinear`` is ``False``, or if ``f`` does not return a vector, ``f.outermorphism`` raises ``TypeError``.
+The outermorphism is the one place where kingdon enforces a type: if the open argument of ``f`` is not declared ``Vector``, if ``f`` is not multilinear, or if ``f`` does not return a vector, ``f.outermorphism`` raises ``TypeError``.
 ```py
 >>> M = np.array([[1., 2.], [0., 1.]])
 >>> S = alg.vector(M)(Vector)

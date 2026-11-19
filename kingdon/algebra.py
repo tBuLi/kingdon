@@ -15,7 +15,7 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import OperatorDict, UnaryOperatorDict, Registry, Direct, map_from_kernel
+from kingdon.operator_dict import Map, OperatorDict, UnaryOperatorDict, call_directly, compile_recorded, _evaluation_map
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -89,39 +89,40 @@ class Algebra:
     basis: list[str] = field(default_factory=list)
 
     # Clever dictionaries that cache previously symbolically optimized lambda functions between elements.
-    gp: OperatorDict = operation_field(metadata={'codegen': ops.gp,})  # geometric product
-    square: UnaryOperatorDict = operation_field(metadata={'codegen': ops.square})
-    sw: OperatorDict = operation_field(metadata={'codegen': ops.sw})  # conjugation
-    cp: OperatorDict = operation_field(metadata={'codegen': ops.cp,})  # commutator product
-    acp: OperatorDict = operation_field(metadata={'codegen': ops.acp,})  # anti-commutator product
-    ip: OperatorDict = operation_field(metadata={'codegen': ops.ip,})  # inner product
-    sp: OperatorDict = operation_field(metadata={'codegen': ops.sp,})  # Scalar product
-    lc: OperatorDict = operation_field(metadata={'codegen': ops.lc,})  # left-contraction
-    rc: OperatorDict = operation_field(metadata={'codegen': ops.rc,})  # right-contraction
-    op: OperatorDict = operation_field(metadata={'codegen': ops.op,})  # exterior product
-    rp: OperatorDict = operation_field(metadata={'codegen': ops.rp,})  # regressive product
-    proj: OperatorDict = operation_field(metadata={'codegen': ops.proj})  # projection
-    add: OperatorDict = operation_field(metadata={'codegen': ops.add,})  # add
-    sub: OperatorDict = operation_field(metadata={'codegen': ops.sub,})  # sub
-    div: OperatorDict = operation_field(metadata={'codegen': ops.div})  # division
+    gp: Map = operation_field(metadata={'codegen': ops.gp,})  # geometric product
+    square: Map = operation_field(metadata={'codegen': ops.square, 'unary': True})
+    sw: Map = operation_field(metadata={'codegen': ops.sw})  # conjugation
+    cp: Map = operation_field(metadata={'codegen': ops.cp,})  # commutator product
+    acp: Map = operation_field(metadata={'codegen': ops.acp,})  # anti-commutator product
+    ip: Map = operation_field(metadata={'codegen': ops.ip,})  # inner product
+    sp: Map = operation_field(metadata={'codegen': ops.sp,})  # Scalar product
+    lc: Map = operation_field(metadata={'codegen': ops.lc,})  # left-contraction
+    rc: Map = operation_field(metadata={'codegen': ops.rc,})  # right-contraction
+    op: Map = operation_field(metadata={'codegen': ops.op,})  # exterior product
+    rp: Map = operation_field(metadata={'codegen': ops.rp,})  # regressive product
+    proj: Map = operation_field(metadata={'codegen': ops.proj})  # projection
+    add: Map = operation_field(metadata={'codegen': ops.add, 'shares': True})  # add
+    sub: Map = operation_field(metadata={'codegen': ops.sub, 'shares': True})  # sub
+    div: Map = operation_field(metadata={'codegen': ops.div})  # division
     # Unary operators
-    inv: UnaryOperatorDict = operation_field(metadata={'codegen': ops.inv})  # inverse
-    neg: UnaryOperatorDict = operation_field(metadata={'codegen': ops.neg,})  # negate
-    reverse: UnaryOperatorDict = operation_field(metadata={'codegen': ops.reverse,})  # reverse
-    involute: UnaryOperatorDict = operation_field(metadata={'codegen': ops.involute,})  # grade involution
-    conjugate: UnaryOperatorDict = operation_field(metadata={'codegen': ops.conjugate,})  # clifford conjugate
-    sqrt: UnaryOperatorDict = operation_field(metadata={'codegen': ops.sqrt})  # Square root
-    polarity: UnaryOperatorDict = operation_field(metadata={'codegen': ops.polarity})
-    unpolarity: UnaryOperatorDict = operation_field(metadata={'codegen': ops.unpolarity})
-    hodge: UnaryOperatorDict = operation_field(metadata={'codegen': ops.hodge,})
-    unhodge: UnaryOperatorDict = operation_field(metadata={'codegen': ops.unhodge,})
-    normsq: UnaryOperatorDict = operation_field(metadata={'codegen': ops.normsq})  # norm squared
-    outerexp: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outerexp})
-    outersin: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outersin})
-    outercos: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outercos})
-    outertan: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outertan})
-    registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operator dicts. Should be extended using Algebra.add_operator
+    inv: Map = operation_field(metadata={'codegen': ops.inv, 'unary': True})  # inverse
+    neg: Map = operation_field(metadata={'codegen': ops.neg, 'unary': True})  # negate
+    reverse: Map = operation_field(metadata={'codegen': ops.reverse, 'unary': True})  # reverse
+    involute: Map = operation_field(metadata={'codegen': ops.involute, 'unary': True})  # grade involution
+    conjugate: Map = operation_field(metadata={'codegen': ops.conjugate, 'unary': True})  # clifford conjugate
+    sqrt: Map = operation_field(metadata={'codegen': ops.sqrt, 'unary': True})  # Square root
+    polarity: Map = operation_field(metadata={'codegen': ops.polarity, 'unary': True})
+    unpolarity: Map = operation_field(metadata={'codegen': ops.unpolarity, 'unary': True})
+    hodge: Map = operation_field(metadata={'codegen': ops.hodge, 'unary': True})
+    unhodge: Map = operation_field(metadata={'codegen': ops.unhodge, 'unary': True})
+    normsq: Map = operation_field(metadata={'codegen': ops.normsq, 'unary': True})  # norm squared
+    outerexp: Map = operation_field(metadata={'codegen': ops.outerexp, 'unary': True})
+    outersin: Map = operation_field(metadata={'codegen': ops.outersin, 'unary': True})
+    outercos: Map = operation_field(metadata={'codegen': ops.outercos, 'unary': True})
+    outertan: Map = operation_field(metadata={'codegen': ops.outertan, 'unary': True})
+    registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are Maps. Should be extended using Algebra.add_operator
     numspace: dict = field(default_factory=dict, repr=False, compare=False)  # Namespace for numerical functions
+    _evaluation_maps: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation maps, one per output and input types, see :meth:`_evaluation_map`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
     canon2bin: dict = field(init=False, repr=False, compare=False)
@@ -219,13 +220,10 @@ class Algebra:
         if self.large is None:
             self.large = self.d > 6
 
-        if self.large:  # Do direct computation instead of codegen
-            self.registry = {f.name: Direct(name=f.name, algebra=self, **f.metadata)
-                             for f in fields(self) if 'codegen' in f.metadata}
-        else:
-            # Prepare OperatorDict's
-            self.registry = {f.name: f.type(name=f.name, algebra=self, **f.metadata)
-                             for f in fields(self) if 'codegen' in f.metadata}
+        # A large algebra does direct computation instead of codegen.
+        code_generator = {'code_generator': call_directly} if self.large else {}
+        self.registry = {f.name: Map((UnaryOperatorDict if f.metadata.get('unary') else OperatorDict)(name=f.name, algebra=self, codegen=f.metadata['codegen'], shares=f.metadata.get('shares', False), **code_generator))
+                         for f in fields(self) if 'codegen' in f.metadata}
         for name, op in self.registry.items():
             setattr(self, name, op)
 
@@ -236,8 +234,8 @@ class Algebra:
                                 '`full_layout` require `large=False`.')
             for k, cls in enumerate(KVECTORS[:self.d + 1]):
                 name = cls.__name__.lower()
-                setattr(self, name, self._constructor(name, self.mvtype, grades=(k,)))
-                setattr(self, f'pseudo{name}', self._constructor(f'pseudo{name}', self.mvtype, grades=(self.d - k,)))
+                setattr(self, name, partial(self.mvtype, self, grades=(k,)))
+                setattr(self, f'pseudo{name}', partial(self.mvtype, self, grades=(self.d - k,)))
         else:
             if not self.types:
                 self._kvectors = KVECTORS[:self.d+1]
@@ -251,10 +249,10 @@ class Algebra:
                                   if (layout := self._bind_layout(cls, name='x'))}  # an empty layout matches an empty result at zero cost in resolve_layout, and would beat every other type.
 
             # Add mv constructors to the algebra
-            for cls in self._type_layouts: setattr(self, cls.__name__.lower(), self._constructor(cls.__name__.lower(), cls))
+            for cls in self._type_layouts: setattr(self, cls.__name__.lower(), partial(cls, self))
             for k, cls in enumerate(self._kvectors):
                 if self.d - k < len(self._kvectors):
-                    setattr(self, f"pseudo{cls.__name__.lower()}", self._constructor(f"pseudo{cls.__name__.lower()}", self._kvectors[self.d - k]))
+                    setattr(self, f"pseudo{cls.__name__.lower()}", partial(self._kvectors[self.d - k], self))
 
         # Blades are not precomputed for large algebras, except for basis vectors.
         self.blades = BladeDict(algebra=self, lazy=self.large)
@@ -363,13 +361,15 @@ class Algebra:
                 cayley[eI, eJ] = '0'
         return cayley
 
-    def _constructor(self, name: str, cls: type, **grades):
-        """ The constructor of :code:`cls` by this name. Given a kernel followed by input types, it makes the Map with that kernel instead. """
-        def constructor(*args, **kwargs):
-            if len(args) > 1 and isinstance(args[1], type):
-                return map_from_kernel(self, kwargs.pop('name', name), cls, args[0], args[1:], **grades, **kwargs)
-            return cls(self, *args, **grades, **kwargs)
-        return constructor
+    def _evaluation_map(self, output: type, inputs: tuple[type]) -> Map:
+        """
+        The evaluation map for kernels of the :code:`output` type on
+        multivectors of the :code:`inputs` types, behind calling a
+        multivector. There is one per types, so kernels share its code.
+        """
+        if (output, inputs) not in self._evaluation_maps:
+            self._evaluation_maps[output, inputs] = _evaluation_map(self, output, inputs)
+        return self._evaluation_maps[output, inputs]
 
     def register(self, expr=None, /, *, name=None, symbolic=False):
         """
@@ -378,7 +378,7 @@ class Algebra:
         warnings.warn("Use @alg.add_operator instead of @alg.register", FutureWarning)
         return self.add_operator(expr, name=name, symbolic=symbolic)
 
-    def add_operator(self, expr=None, /, *, name=None, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+    def add_operator(self, expr=None, /, *, name=None, symbolic=False, shares=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
         """
         Add a new operator to the algebra, compiled to optimize its execution times.
         The function must accept multivectors as input arguments and is assumed to either
@@ -419,6 +419,9 @@ class Algebra:
             By default, this is the `expr.__name__`.
         :param symbolic: (optional) If true, the expression is symbolically optimized.
             By default this is False, given the cost of optimizing large expressions.
+        :param shares: (optional) If true, two Maps given to this
+            operator share their open arguments, as they do in a sum:
+            :code:`(f + g)(a) == f(a) + g(a)`.
         :param codegen_symbolcls: (optional) The class to use for symbolic multivectors.
             By default the codegen_symbolcls from Algebra is used.
         :param lambdifier: (optional) The function that turns the symbolic expressions into a python function.
@@ -440,12 +443,12 @@ class Algebra:
             if not symbolic:
                 if self.large:
                     raise TypeError('A large algebra has no compiled operators to record, use `symbolic=True`.')
-                self.registry[name] = Registry(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray)
+                self.registry[name] = Map(OperatorDict(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, shares=shares, code_generator=compile_recorded))
             else:
-                self.registry[name] = OperatorDict(
+                self.registry[name] = Map(OperatorDict(
                     name, codegen=expr, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
-                    lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs)
+                    lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs, shares=shares))
             return self.registry[name]
 
         # See if we are being called as @add_operator or @add_operator()
@@ -514,19 +517,19 @@ class Algebra:
 
     def multivector(self, *args, **kwargs) -> MultiVector:
         """ Create a new :class:`~kingdon.multivector.MultiVector`. """
-        return self._constructor('multivector', self.mvtype)(*args, **kwargs)
+        return self.mvtype(self, *args, **kwargs)
 
     def evenmv(self, *args, **kwargs) -> MultiVector:
         """ Create a new :class:`~kingdon.multivector.MultiVector` in the even subalgebra. """
         grades = tuple(filter(lambda x: x % 2 == 0, range(self.d + 1)))
-        return self._constructor('evenmv', self.mvtype, grades=grades)(*args, **kwargs)
+        return self.mvtype(self, *args, grades=grades, **kwargs)
 
     def oddmv(self, *args, **kwargs) -> MultiVector:
         """
         Create a new :class:`~kingdon.multivector.MultiVector` of odd grades.
         """
         grades = tuple(filter(lambda x: x % 2 == 1, range(self.d + 1)))
-        return self._constructor('oddmv', self.mvtype, grades=grades)(*args, **kwargs)
+        return self.mvtype(self, *args, grades=grades, **kwargs)
 
     def purevector(self, *args, grade, **kwargs) -> MultiVector:
         """

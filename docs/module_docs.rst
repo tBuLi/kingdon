@@ -46,8 +46,8 @@ function, applying Common Subexpression Elimination along the way.
    :members:
    :undoc-members:
 
-Operator dicts
---------------
+Maps and operator dicts
+-----------------------
 
 .. automodule:: kingdon.operator_dict
    :members:
