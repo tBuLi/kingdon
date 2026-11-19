@@ -460,8 +460,15 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
     @cached_property
     @to_shape_tuple
     def shape(self) -> tuple:
-        """ The shape of this multivector. This is the shape of its .values() without the blade axis, and without the dimensions that the type itself is made of. """
-        return self._values_shape()[len(self._type_shape):]
+        """ Return the shape of the .values() attribute of this multivector. """
+        def _list_shape(v):
+            if isinstance(v, (list, tuple)) and v and isinstance(v[0], (list, tuple)):
+                inner = _list_shape(v[0])
+                if all(isinstance(w, (list, tuple)) and len(w) == len(v[0]) for w in v[1:]):
+                    return (len(v), *inner)
+            if v and hasattr(v[0], 'shape') and all(getattr(w, 'shape', None) == v[0].shape for w in v[1:]):
+                return (len(v), *v[0].shape)
+            return (len(v),)
 
     def _values_shape(self) -> tuple:
         """ The shape of the .values() attribute of this multivector without the blade axis. Coefficients of different shapes broadcast, so a python number next to arrays takes their shape. """
@@ -667,11 +674,10 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
                 item = (item,)
             return_values = values[(slice(None), *type_dims, *item)]
         elif values and all(iterable(value) for value in values):
-            if type_dims:
-                item = (*type_dims, *item)
-            elif isinstance(values[0], (list, tuple)):  # These can only be sliced with integers.
-                if isinstance(item, tuple) and len(item) == 1: item = item[0]
-            return_values = values.__class__(value[item] for value in values)
+            if isinstance(values[0], (list, tuple)) and isinstance(item, tuple):  # These can only be sliced with one integer at a time.
+                return_values = values.__class__(reduce(operator.getitem, item, value) for value in values)
+            else:
+                return_values = values.__class__(value[item] for value in values)
         else:
             raise IndexError("Cannot index a multivector with a non-iterable value.")
         return self.__class__.fromkeysvalues(self.algebra, keys=self.keys(), values=return_values, raw=self.issymbolic)
@@ -729,6 +735,18 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         if not re.match(r'^e[0-9a-fA-Z]*$', basis_blade):
             return super().__setattr__(basis_blade, value)
         raise TypeError("The keys of a MultiVector are immutable, please create a new MultiVector.")
+
+    def __call__(self, *args):
+        """
+        This multivector as a kernel: its values have an axis for each
+        of :code:`args`, which follows the layout of the type of that
+        argument, fixed components included. A multivector is contracted
+        with its axis, and a type leaves its axis open, which gives the
+        Map with what is left as its kernel. So
+        :code:`K(a, b) == K(type(a), type(b))(a, b)`. Nothing looks at
+        the shape of the values.
+        """
+        return self.algebra._evaluation_map(type(self), tuple(arg if isinstance(arg, MultiVectorType) else type(arg) for arg in args))(self, *args)
 
     def __contains__(self, item):
         item = item if isinstance(item, int) else self.algebra.canon2bin[item]

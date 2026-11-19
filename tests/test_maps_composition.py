@@ -11,7 +11,7 @@ import sympy
 
 from kingdon import Algebra, Bivector, MultiVector, Point, Vector
 
-from .maps_helpers import fails_loudly, same, sample
+from .maps_helpers import fails_loudly, ismultilinear, same, sample
 
 
 def contract(B, a):
@@ -31,8 +31,13 @@ def kind():
 
 
 @pytest.fixture
-def alg(kind):
-    return Algebra(3, large=kind == 'large built-in')
+def values_asarray():
+    return list
+
+
+@pytest.fixture
+def alg(kind, values_asarray):
+    return Algebra(3, large=kind == 'large built-in', values_asarray=values_asarray)
 
 
 @pytest.fixture
@@ -112,16 +117,17 @@ def test_multivector_acting_on_a_type_is_a_curried_specialization(alg, a):
     assert same((R >> Vector)(a), R >> a)
     m = e12 | Vector
     assert same(m(a), e12 | a)
-    with pytest.raises(TypeError):
-        m(sample(alg.bivector))
+    B = sample(alg.bivector)
+    assert same(m(B), e12 | B)
 
 
 def test_product_of_maps_gives_each_its_own_argument(f, g, a, b):
     m = f * g
     assert same(m(a, b), f(a) * g(b))
-    assert m.ismultilinear is True
+    assert ismultilinear(m) is True
 
 
+@pytest.mark.parametrize('values_asarray', [np.asarray], ids=['numpy'])
 def test_sum_and_difference_of_maps_share_their_arguments(f, g, a):
     m = f + g
     assert same(m(a), f(a) + g(a))
@@ -129,7 +135,7 @@ def test_sum_and_difference_of_maps_share_their_arguments(f, g, a):
     assert np.allclose(m.kernel.values(), f.kernel.values() + g.kernel.values())
 
 
-def test_sum_of_maps_needs_equal_arity_and_intersects_the_input_types(alg, f, h, a):
+def test_sum_of_maps_needs_equal_arity(alg, f, h, a):
     @alg.add_operator(symbolic=True)
     def scale(c):
         return 2 * c
@@ -137,16 +143,13 @@ def test_sum_of_maps_needs_equal_arity_and_intersects_the_input_types(alg, f, h,
     two_arguments, on_bivectors, m = h(Vector, Vector), scale(Bivector), f + scale
     with pytest.raises(TypeError):
         f + two_arguments
-    with pytest.raises(TypeError):
-        f + on_bivectors
+    assert same((f + on_bivectors)(a), f(a) + 2 * a)
     assert same(m(a), f(a) + 2 * a)
-    with pytest.raises(TypeError):
-        m(sample(alg.bivector))
 
 
 def test_multilinearity_of_a_composition_with_a_multivector_operand(f, x):
-    assert (x * f).ismultilinear is True
-    assert (f + x).ismultilinear is False
+    assert ismultilinear(x * f) is True
+    assert ismultilinear(f + x) is False
 
 
 def test_map_as_an_argument_of_a_map_brings_its_own_open_arguments(alg, f, g, h, a, b, x):
@@ -162,40 +165,14 @@ def test_map_as_an_argument_of_a_map_brings_its_own_open_arguments(alg, f, g, h,
     assert same(h(h)(a, b, x), h(h(a, b), x))
     m = h(f, Vector)
     assert same(m(a, b), h(f(a), b))
-    with pytest.raises(TypeError):
-        m(a, sample(alg.bivector))
 
 
-def test_composition_rejects_the_output_of_an_operand_that_the_outer_map_rejects():
+def test_map_from_a_kernel_composes_with_a_map():
     alg = Algebra(2)
-    n = alg.bivector(np.array([[[0., 1.], [-1., 0.]]]), Vector, Vector)  # (Vector, Vector) -> Bivector
-    S = alg.vector(np.array([[2., 1.], [0., 3.]]), Vector)  # Vector -> Vector
-    R, a, b = sample(alg.bireflection), sample(alg.vector), sample(alg.vector)
+    S = alg.vector(np.array([[2., 1.], [0., 3.]]))(Vector)  # Vector -> Vector
+    R, a = sample(alg.bireflection), sample(alg.vector)
     assert same(S(R >> Vector)(a), S((R >> Vector)(a)))
     assert same(S(R >> Vector)(a), S(R >> a))
-    for operand, output in ((n, n(a, b)), (alg.gp(Vector, Vector), a * b)):
-        with pytest.raises(TypeError):
-            S(output)
-        with pytest.raises(TypeError):
-            S(operand)(a, b)
-        # with pytest.raises(TypeError):  # TODO: should this also fail directly, since tries to generalize from Vector to Bivector?
-        #     S(operand)
-
-
-def test_composition_checks_the_declared_output_type_of_each_operand():
-    alg = Algebra(2)
-
-    @alg.add_operator(symbolic=True)
-    def wrong(a: Vector) -> Vector:
-        return a * a
-
-    S, v = alg.vector(np.eye(2), Vector), sample(alg.vector)
-    with pytest.raises(TypeError):
-        wrong(v)
-    with pytest.raises(TypeError):
-        S(wrong)(v)
-    with pytest.raises(TypeError):
-        (2 * wrong)(v)
 
 
 def test_composition_keeps_fixed_components():
@@ -242,7 +219,7 @@ def test_composition_runs_a_symbolic_false_operand_symbolically(alg, a, b, x):
 
     m = recorded(Vector)
     assert same((x * m)(a), x * m(a))
-    assert (x * m).ismultilinear is True
+    assert ismultilinear(x * m) is True
     assert same((m * m)(a)(b), m(a) * m(b))
 
 
@@ -318,6 +295,7 @@ def test_operands_whose_symbol_names_collide_stay_separate():
     assert same((m * n)(p, q), p * q)
 
 
+@pytest.mark.parametrize('values_asarray', [np.asarray], ids=['numpy'])
 def test_power_is_repeated_application(f, h, a, b, x):
     assert same((f ** 2)(a), f(f(a)))
     assert same((f ** 3)(a), f(f(f(a))))

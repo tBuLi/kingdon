@@ -8,7 +8,7 @@ import pytest
 
 from kingdon import Algebra, Bivector, Vector
 
-from .maps_helpers import rng, same, sample
+from .maps_helpers import ismultilinear, rng, same, sample
 
 
 @pytest.fixture
@@ -48,13 +48,11 @@ def test_wedge_maps_to_the_wedge_of_the_images(alg, f):
     a, b, c = vectors(alg, 3)
     assert same(f.outermorphism(a ^ b), f(a) ^ f(b))
     assert same(f.outermorphism(a ^ b ^ c), f(a) ^ f(b) ^ f(c))
-    with pytest.raises(TypeError):
-        f(a ^ b)
 
 
 def test_pseudoscalar_scales_by_the_determinant_of_the_kernel(alg):
     M = rng.uniform(0.5, 2, (4, 4))
-    assert same(alg.vector(M, Vector).outermorphism(alg.pss), float(np.linalg.det(M)) * alg.pss)
+    assert same(alg.vector(M)(Vector).outermorphism(alg.pss), float(np.linalg.det(M)) * alg.pss)
 
 
 def test_scalars_map_to_themselves_and_mixed_grades_distribute(alg, f):
@@ -85,7 +83,7 @@ def test_outermorphism_of_curried_and_composed_builtins(alg):
 
 def test_kernel_on_bivectors_is_the_second_compound_of_the_kernel():
     """ Each entry is the minor of the rows and columns that the output and input blade name. """
-    alg = Algebra(3)
+    alg = Algebra(3, values_asarray=np.asarray)
 
     @alg.add_operator(symbolic=True)
     def f(a: Vector) -> Vector:
@@ -122,7 +120,7 @@ def test_not_outermorphisms(alg):
     def other_output(a: Vector):
         return a ^ alg.blades.e3
 
-    assert not_linear.ismultilinear == False
+    assert ismultilinear(not_linear) is False
     for m in [too_many_arguments, wrong_argument_type, not_linear, wrong_output, other_output, alg.involute]:
         with pytest.raises(TypeError):
             m.outermorphism

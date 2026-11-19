@@ -26,8 +26,6 @@ The number of open arguments of a Map is its *arity*.
 Only parameters without a default value are arguments, so :code:`def d(a, b=2)` has arity 1.
 
 Kingdon generates the code of a Map at the first call with given types and keys of the inputs.
-A Map with declared input types, or with curried arguments, checks its inputs at each call.
-Thus such a call takes a little more time than a call such as :code:`alg.gp(x, y)`.
 
 .. note::
     All of this works with :code:`symbolic=True` and with the default :code:`symbolic=False`, in small and in large algebras.
@@ -36,9 +34,9 @@ Thus such a call takes a little more time than a call such as :code:`alg.gp(x, y
 Specialization
 --------------
 
-When you give a type in place of a multivector, the Map narrows that argument to the type.
+When you give a type in place of a multivector, the Map declares that type for the argument.
 The argument stays open.
-The result is a new Map with the same open arguments, which accepts only the given types.
+The result is a new Map with the same open arguments.
 
 ::
 
@@ -48,12 +46,9 @@ The result is a new Map with the same open arguments, which accepts only the giv
     >>> m is f(Vector, Vector, Bivector)
     True
 
-A type hint on the function is the first specialization.
-A specialization can only narrow, so :code:`m(Bivector)` raises a :class:`TypeError`.
-A Map accepts an input if the input fits the layout of the declared type.
-Thus it accepts an :code:`EVector` where you declare a :code:`Vector`.
-It also accepts a sparse input, such as :code:`alg.vector(e1=1)`, and generates sparser code for it.
-A specialization uses the same generated code as the Map that it narrows.
+A type hint on the function is the first specialization, and a later one replaces it.
+A specialization says which input layouts the kernel, the shape and the outermorphism of the Map are for.
+It describes and does not check, as a type hint in Python: :code:`m` still works on any multivector, and runs the same generated code as :code:`f`.
 Kingdon does not add a specialization to :code:`alg.registry`.
 
 Currying
@@ -149,7 +144,7 @@ Only the calls do not become faster.
     >>> p(a).kernel.shape
     MultiVector[(4,)]
 
-A large algebra has no multivector types, so its Maps cannot be specialized.
+A large algebra has no multivector types, so a specialization describes nothing there.
 An operator that you make with :code:`add_operator(symbolic=True)` curries in a large algebra too.
 
 Shape
@@ -193,12 +188,9 @@ A curried argument prints as the name of its position among all arguments of the
 This also makes a product of multilinear maps multilinear.
 A multivector operand is curried, so :code:`R >> f` is the Map :code:`(a, b, c) -> R >> f(a, b, c)`.
 A sum or difference of two Maps is different, because the two Maps share their open arguments.
-Thus :code:`double + rotate` has one open argument.
-The two Maps must have the same arity and input types that overlap, or the sum raises a :class:`TypeError`.
-
-A composition checks the output of each Map operand, as a call checks its inputs.
-Thus :code:`rotate(alg.gp(Vector, Vector))(a, b)` raises a :class:`TypeError`, as :code:`rotate(a * b)` does.
-Before that, it checks the output of each Map operand against the output type that the operand declares, as a call of the operand does.
+Thus :code:`double + rotate` has one open argument, with the declared type of the first Map.
+The two Maps must have the same arity, or the sum raises a :class:`TypeError`.
+An operator of your own shares the open arguments of its Map operands if you make it with :code:`add_operator(shares=True)`.
 
 The *power* :code:`f ** n` applies a Map to its own output :code:`n` times.
 Thus :code:`(f ** 2)(x)` is :code:`f(f(x))`, and :code:`f ** 0` is the identity.
@@ -221,30 +213,18 @@ Multilinearity and the kernel
 
 A Map is a *multilinear map* if it is linear in each open argument while the other arguments stay the same.
 :code:`a * b` is multilinear, while :code:`a + b` is linear but not multilinear.
-:code:`ismultilinear` tells you if a Map is multilinear.
-Kingdon does this check only when you ask for it.
 Curried arguments do not count, but open arguments do.
-
-::
-
-    >>> alg.gp.ismultilinear
-    True
-    >>> alg.add.ismultilinear
-    False
-    >>> alg.sw(R).ismultilinear
-    True
-    >>> alg.sw(Bivector, Vector).ismultilinear
-    False
-
+Thus :code:`alg.gp` and :code:`alg.sw(R)` are multilinear, while :code:`alg.add` and :code:`alg.sw(Bivector, Vector)` are not.
 The last Map is not multilinear, because its first argument enters :code:`sw` two times.
-Kingdon does not hide errors from the check.
-Thus :code:`alg.sw.ismultilinear` raises a :class:`TypeError`, which tells you that :code:`x` must be a versor.
 
 A multilinear map has a *kernel*: its coefficients on the basis blades of its inputs.
 The kernel is a multivector of the output type, with one more axis for each input.
 It is not the null space.
 Kingdon calculates the kernel when you ask for it, for the full layout of the declared input types.
+This is what a specialization is for: it says which layouts the kernel has.
 On a Map that is not multilinear, the kernel raises a :class:`TypeError`.
+Kingdon checks this only when you ask for the kernel, and does not hide errors from the check.
+Thus :code:`alg.sw.kernel` raises a :class:`TypeError` which tells you that :code:`x` must be a versor.
 
 ::
 
@@ -252,14 +232,15 @@ On a Map that is not multilinear, the kernel raises a :class:`TypeError`.
     >>> m.kernel.shape
     Bireflection[(2, 2)]
     >>> print(m.kernel[0, 1])
-    1.0 𝐞₁₂
+    1 𝐞₁₂
     >>> np.round(alg.sw(alg.bireflection([0.6, 0.8]), Vector).kernel.values(), 2)
     array([[-0.28,  0.96],
            [-0.96, -0.28]])
 
 Here :code:`kernel[i, j]` is the Map on the :code:`i`-th and the :code:`j`-th basis blade of the layouts of its inputs.
-The values of a kernel are always an array, so you can give them to other linear algebra code.
-If there are curried arrays, the kernel uses the same array library.
+The entries of a kernel are the curried coefficients of the Map, so they are numbers, arrays or symbols as the curried arguments are, and an integer stays an integer.
+Like every multivector, a kernel holds its values in the container that :code:`values_asarray` of the algebra makes, which is a nested list by default.
+With :code:`Algebra(2, values_asarray=np.asarray)` the values of a kernel are one array, which you can give to other linear algebra code.
 If a Map has a batch, the batch is in the last axes of its kernel.
 
 ::
@@ -268,7 +249,7 @@ If a Map has a batch, the batch is in the last axes of its kernel.
     Vector[(2, 10)]
 
 The input axes of the kernel include the fixed components of the input types.
-The output axis has only the free components of the output type.
+The output axis has the free components of the output type.
 
 ::
 
@@ -277,56 +258,76 @@ The output axis has only the free components of the output type.
     >>> pga.rp(Point, Point).kernel.shape
     Bivector[(4, 4)]
 
+A fixed component stays fixed and counts as the one factor of its argument.
+For a type with a fixed component, multilinear thus means multilinear in homogeneous coordinates, which is affine in the free components.
+In 2DPGA the quotient of two points has no denominator, because the denominator is the fixed component of the second point.
+
+::
+
+    >>> pga2d = Algebra.fromname('2DPGA')
+    >>> pga2d.div(Point, Point).kernel.shape
+    Translation[(3, 3)]
+
+For the same reason :code:`pga2d.add(Point, Point)` has a kernel, while :code:`pga2d.add` has none.
+
+The kernel agrees with the Map on inputs of the declared types.
+On other inputs it is the multilinear extension, while the Map is the operation itself.
+The kernel runs the function of the Map on kingdon's own symbols, whatever its :code:`codegen_symbolcls` is.
+
 Maps from a kernel
 ------------------
 
 You can also make a Map from a kernel.
 This gives maps that GA operations cannot express.
-Give the values of the kernel to the constructor of the output type, followed by the input types.
-The kernel has the shape of the layout of the output, followed by the layouts of the inputs, followed by the batch.
-The layout of the output has only its free components.
-Thus :code:`K` below has the shape :code:`(1, 2, 2)`.
+A kernel is a multivector of the output type, whose values have one axis for each input.
+Call it with the input types to get the Map.
+Each input axis follows the layout of its input type, fixed components included, and any further axes are the batch.
+Thus the values of :code:`K` below have the shape :code:`(1, 2, 2)`.
 
 ::
 
-    >>> K = np.array([[[0., 1.], [-1., 0.]]])
-    >>> n = alg.bivector(K, Vector, Vector, name='n')
+    >>> K = alg.bivector(np.array([[[0., 1.], [-1., 0.]]]))
+    >>> n = K(Vector, Vector)
     >>> n
-    n(Vector, Vector) -> Bivector
-    >>> n(alg.vector([1., 2.]), alg.vector([3., 5.])) == alg.vector([1., 2.]) ^ alg.vector([3., 5.])
+    kernel(Vector, Vector) -> Bivector
+    >>> u, v = alg.vector([1., 2.]), alg.vector([3., 5.])
+    >>> n(u, v) == u ^ v
     True
-    >>> alg.bivector(K, Vector, Vector)
-    bivector(Vector, Vector) -> Bivector
 
-A Map from a kernel prints its output type, because you declared it.
-Without :code:`name=`, the Map has the name of the constructor.
-A Map from a kernel is a Map like all others, so you can curry it, compose it and get its kernel.
-The kernel of :code:`n` is :code:`K`.
+The output type and the output blades of the Map are those of :code:`K`.
+Thus you select output blades with :code:`keys=`, as for any multivector, and a kernel of a type with a fixed component, such as :code:`Point`, gives a Map that returns that type.
+A Map from a kernel is a Map like all others, so you can curry it, compose it and get its kernel, which is :code:`K`.
+The kernel of a Map gives the same Map again:
 
 ::
 
-    >>> bool(np.all(n.kernel.values() == K))
-    True
-
-A kernel with the wrong shape raises a :class:`ValueError`.
-A kernel with :mod:`sympy` entries gives a symbolic Map, and a kernel with a batch gives a Map with a batch.
-An output type with a fixed component, such as :code:`Point`, raises a :class:`TypeError`, because no linear map can keep a coefficient fixed.
-
-Use :code:`keys=` to select the output blades.
-This lets you make a Map from a kernel that does not have all the blades of the output type.
-Thus the kernel of a Map gives the same Map again:
-
-::
-
-    >>> k = alg.sp.kernel
-    >>> k.shape
-    Scalar[(4, 4)]
-    >>> sp = alg.multivector(k.values(), MultiVector, MultiVector, keys=k.keys())
     >>> X, Y = alg.multivector([1., 2., 3., 4.]), alg.multivector([5., 6., 7., 8.])
-    >>> sp(X, Y) == alg.sp(X, Y)
+    >>> alg.sp.kernel(MultiVector, MultiVector)(X, Y) == alg.sp(X, Y)
     True
 
-Without :code:`keys=`, :code:`alg.multivector` needs an output axis for each blade of the algebra, and this kernel raises a :class:`ValueError`.
+Kingdon does not look at the shape of the values, so a kernel that does not fit its input types fails when you call the Map.
+The entries of a kernel are values, so an entry that is zero does not make the generated code sparser.
+All kernels with the same types use the same generated code.
+
+Contraction
+~~~~~~~~~~~
+
+When you call a kernel with multivectors in place of types, it contracts them with its axes.
+You can call each multivector whose values have an axis in this way.
+
+::
+
+    >>> K(u, v) == u ^ v
+    True
+    >>> K(Vector, v)(u) == K(u, v)
+    True
+    >>> K(u)(v) == K(u, v)
+    True
+
+:code:`K(u, v)` is :code:`K(type(u), type(v))(u, v)`, so an axis follows the layout of the type of its argument.
+A type leaves its axis open, so :code:`K(Vector, v)` is the Map whose kernel is :code:`K` contracted with :code:`v`.
+With fewer arguments than axes, the other axes stay on the result, so :code:`K(u)` is a kernel and not a Map.
+To get a Map, name the open axis by its type, as in :code:`K(u, Vector)`.
 
 Outermorphisms
 --------------
@@ -340,24 +341,24 @@ A general linear transformation is a good example.
 ::
 
     >>> M = np.array([[2., 1.], [0., 3.]])
-    >>> S = alg.vector(M, Vector, name='S')
+    >>> S = alg.vector(M)(Vector)
     >>> print(S(a))
     4.0 𝐞₁ + 6.0 𝐞₂
     >>> S.outermorphism
-    outermorphism(S(MultiVector))
+    outermorphism(kernel(MultiVector))
     >>> S.outermorphism(alg.pss) == np.linalg.det(M) * alg.pss
     True
     >>> S.outermorphism(Bivector)
-    outermorphism(S(Bivector))
-    >>> print(S.outermorphism(Bivector).kernel)
-    [6.] 𝐞₁₂
+    outermorphism(kernel(Bivector))
+    >>> np.asarray(S.outermorphism(Bivector).kernel.values())
+    array([[6.]])
 
 The outermorphism scales the pseudoscalar by the determinant of the kernel, as it must.
 On a vector, :code:`S.outermorphism` gives the same result as :code:`S`.
 A specialization of the outermorphism, such as :code:`S.outermorphism(Bivector)`, has a kernel of its own.
 
-A call of :code:`S` itself does not extend, so :code:`S(alg.pss)` raises a :class:`TypeError`.
-You must ask for the outermorphism with :code:`S.outermorphism`.
+A call of :code:`S` itself does not extend, so you must ask for the outermorphism with :code:`S.outermorphism`.
+This is the one place where kingdon enforces a declared type.
 Only a Map with one open argument, declared :code:`Vector`, that is linear and returns a :code:`Vector`, has an outermorphism.
 On all other Maps, :code:`f.outermorphism` raises a :class:`TypeError` when you read it.
 Thus :code:`alg.involute.outermorphism` raises, because the argument of :code:`alg.involute` is not declared :code:`Vector`.
@@ -382,4 +383,4 @@ For example, :code:`(2 * S).outermorphism` works, and so does the outermorphism 
 To rotate a bivector :code:`B`, use :code:`R >> B` and not :code:`(R >> Vector).outermorphism(B)`.
 :code:`R >> B` compiles faster, and it is easier to read.
 The outermorphism does fewer operations in each call: for a full rotor in :code:`Algebra(3)`, it does 9 multiplications, while :code:`R >> B` does 18.
-But with floats, the checks of each call take the time that this saves, so the outermorphism can only be faster for a batch.
+But with floats the call itself takes most of the time, so the outermorphism can only be faster for a batch.

@@ -200,12 +200,8 @@ def test_curried_map_prints_each_argument_in_its_position(alg, x):
     assert repr(f(None, x)) == 'f(MultiVector, b, MultiVector)'
 
 
-def test_curried_map_rejects_arguments_that_do_not_fit(alg, x, y, z):
-    f = add_f(alg)
-    m, n, g = f(Vector), f(x)(Bivector), f(x)
-    with pytest.raises(TypeError):
-        m(z)
-    with pytest.raises(TypeError):
-        n(y, z)
+def test_curried_map_rejects_more_arguments_than_it_has_open(alg, x, y, z):
+    g = add_f(alg)(x)
+    assert same(g(y, z), x * y * z)
     with pytest.raises(TypeError):
         g(y, z, y)
