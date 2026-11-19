@@ -34,7 +34,7 @@ import string
 import numpy as np
 
 import kingdon.operators as ops
-from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, symbolic_pass
+from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, resolve_layout, symbolic_pass
 from kingdon.multivector import BinaryOperators, MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 
 class AlgebraError(Exception):
-    pass
+    """ Raised when an operation is not defined for its inputs. """
 
 
 def resolve_and_expand(func):
@@ -118,7 +118,7 @@ def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]
     algebra = operator.algebra
 
     def symbolic_mv(name, hint, mvtype, keys, shape):
-        depth = hint[1] if isinstance(hint, tuple) else 0  # Must come from the type-hint.
+        depth = (hint[0] if len(hint) == 1 else tuple(hint)) if isinstance(hint, Shape) else 0  # Must come from the type-hint.
         if depth is None: depth = shape[0]  # If the type hint was MultiVector[None] than the depth should be taken from the input
         # During codegen we need to ignore full_layout
         if not depth:
@@ -151,7 +151,7 @@ def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     """
     tapes = []
     for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in):
-        depth = hint[1] if isinstance(hint, tuple) else 0  # Must come from the type-hint.
+        depth = (hint[0] if len(hint) == 1 else tuple(hint)) if isinstance(hint, Shape) else 0  # Must come from the type-hint.
         if depth is None: depth = shape[1]  # If the type hint was MultiVector[None] than the depth should be taken from the input
         tapes.append(TapeRecorder.fromname(operator.algebra, name, keys, mvtype=mvtype, shape=(depth,) if depth else ()))
     return do_compile(operator.codegen, *tapes, name=operator.name, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
@@ -272,7 +272,20 @@ def _code_for(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression
     The code of an operator for these types and keys, made by its
     :code:`code_generator` the first time.
     """
-    return _cached(operator.operator_dict, types_in, lambda: operator.code_generator(operator, types_in, shapes_in))
+    def generate():
+        alg = operator.algebra
+        if operator.code_generator is compile_symbolic and alg._type_shape_siblings and not any(isinstance(h, Shape) for h in operator._hints.values()):
+            plain = tuple((next((c for c in alg._type_shape_siblings.get(cls, ()) if not c._type_shape), cls), keys) for cls, keys in types_in)
+            if plain != types_in:
+                code = _code_for(operator, plain, shapes_in)
+                if code.res_layout is not None:
+                    shape = max((cls._type_shape for cls, _ in types_in), key=len)
+                    mvtype, layout = resolve_layout(alg._type_layouts, code.res_layout, default=alg.mvtype, shape=shape)
+                    if list(layout.items()) == list(alg._type_layouts.get(code.mvtype, {}).items()):
+                        return code._replace(mvtype=mvtype)
+        return operator.code_generator(operator, types_in, shapes_in)
+
+    return _cached(operator.operator_dict, types_in, generate)
 
 
 def _factors_when_curried(operator: OperatorDict) -> bool:
@@ -350,6 +363,15 @@ class Map(BinaryOperators):
     def __post_init__(self):
         self.algebra = self.operator.algebra
 
+    @property
+    def codegen_input_types(self):
+        return self.operator._hints
+
+    @property
+    def codegen_output_type(self):
+        hint = _resolved_signature(self.operator.codegen).return_annotation
+        return self.algebra.mvtype if hint is inspect.Signature.empty else hint
+
     @cached_property
     def arguments(self) -> tuple:
         """
@@ -360,7 +382,7 @@ class Map(BinaryOperators):
         # Read from the hints at first use, so a hint that does not resolve raises there and not when the operator is added.
         if self._arguments is not None:
             return self._arguments
-        return tuple(hint[0] if isinstance(hint, tuple) else hint for hint in self.operator._hints.values())
+        return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.operator._hints.values())
 
     @cached_property
     def arity(self) -> int:
@@ -678,7 +700,7 @@ def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
 def _batch_shape(f: Map) -> tuple[int]:
     """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
     # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
-    axes = [0 if not isinstance(hint, tuple) else len(hint[1]) if isinstance(hint[1], tuple) else 1 for hint in f.operator._hints.values()]
+    axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator._hints.values()]
     return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in _curried_values(f).items()))
 
 

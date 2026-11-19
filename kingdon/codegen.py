@@ -1,3 +1,7 @@
+"""
+The codegen module turns the symbolic result of an operation into a python
+function, applying Common Subexpression Elimination along the way.
+"""
 from __future__ import annotations
 
 import re
@@ -18,7 +22,7 @@ from sympy.printing.lambdarepr import LambdaPrinter
 from sympy import sympify
 
 from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial
-from kingdon.multivector import MultiVector, MultiVectorType
+from kingdon.multivector import MultiVector, MultiVectorType, fits_type_shape
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
@@ -34,6 +38,7 @@ class CompiledExpression(NamedTuple):
     :param mvtype: type of the output multivector. Defaults to :code:`MultiVector`.
     :param simplify: whether a call on symbolic multivectors applies the
         :code:`simp_func` of the algebra to its output.
+    :param res_layout: the layout of the output, before it was matched to `mvtype`.
     """
     algebra: Algebra
     keys_out: tuple[int]
@@ -43,6 +48,7 @@ class CompiledExpression(NamedTuple):
     wrapped_func: Callable | None = None
     values_asarray: Callable | None = None
     simplify: bool = False
+    res_layout: dict | None = None
 
     def __call__(self, *mvs):
         issymbolic = any(mv.issymbolic for mv in mvs)
@@ -80,7 +86,7 @@ def _simplified(mv: MultiVector) -> MultiVector:
     return mv.filter(mv.algebra.simp_func, map=True)
 
 
-def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, default: type = MultiVector):
+def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, default: type = MultiVector, shape: tuple = ()):
     """
     Look up the best-matching MVType for a given result layout from a set of registered types.
 
@@ -91,6 +97,7 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
     :param res_layout: the layout dict of the result whose type we are trying to
         identify, in the same ``{key: ... | number}`` form.
     :param MVType: optional class used to restrict the search to that type and its subclasses.
+    :param shape: the shape a type is allowed to be made of. A type made of ``Point[2]`` can only match if this starts with 2.
     :return: ``(cls, layout)`` for the best match, or ``(None, None)`` if no
         registered type matches.
 
@@ -106,7 +113,8 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
     When multiple types match, the most specific one wins: first minimising the
     number of free slots in the registered layout that coincide with fixed values
     in the result (tighter structural match), then minimising free slots that fall
-    outside the result entirely (smaller footprint). Ties are broken by
+    outside the result entirely (smaller footprint). After that a type made of a longer
+    shape wins, and then one that names more of its sizes. Ties are broken by
     registration order in ``layouts``.
     """
     res_free = {k for k, v in res_layout.items() if v is Ellipsis}
@@ -118,6 +126,9 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
     for cls, L in layouts.items():
         if MVType is not None and not issubclass(cls, MVType):
             continue
+        type_shape = getattr(cls, '_type_shape', ())
+        if not fits_type_shape(type_shape, shape):
+            continue
         free = {k for k, v in L.items() if v is Ellipsis}
         fixed_items = {(k, v) for k, v in L.items() if v is not Ellipsis}
         all_keys = list(L.keys())
@@ -127,10 +138,10 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
             continue
         if not res_fixed_keys.issubset(all_keys):
             continue
-        cost = (len(free & res_fixed_keys), len(free - res_keys))
+        cost = (len(free & res_fixed_keys), len(free - res_keys), -len(type_shape), type_shape.count(None))
         if best_cost is None or cost < best_cost:
             best_MVType, best_layout, best_cost = cls, L, cost
-            if cost == (0, 0):
+            if cost[:2] == (0, 0) and not shape:
                 break  # perfect fit; layouts are iterated in insertion order so this is optimal
 
     return best_MVType, best_layout
@@ -164,6 +175,7 @@ class SymbolicPass:
     keys: tuple[int]
     exprs: list
     mvtype: MultiVectorType
+    res_layout: dict | None
     output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
 
 
@@ -179,13 +191,18 @@ def symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     res = codegen(*(mv.asmvtype() for mv in mvs))
 
     MVType = algebra.mvtype
-    output_mv_idx = None
+    output_mv_idx = None  # If codegen modified one of the mvs using set, this will be the index of the modified mv.
+    res_layout = None
     if res is None:
         output_mv_idx = next(i for i, mv in enumerate(mvs) if mv != mvs_orig[i])
         res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        MVType, layout = resolve_layout(algebra._type_layouts, _symbolic_layout(res), default=algebra.mvtype)
+        res_layout = _symbolic_layout(res)
+        # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
+        unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)
+        shape = res.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
+        MVType, layout = resolve_layout(algebra._type_layouts, res_layout, default=algebra.mvtype, shape=tuple(shape))
 
         if layout:
             # In full_layout mode the result carries every free component of its type.
@@ -196,7 +213,7 @@ def symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
             for arg_name, arg in zip(string.ascii_uppercase, mvs)}
     keys = () if output_mv_idx is not None else tuple(res.keys())
-    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, output_mv_idx)
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx)
 
 
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
@@ -216,7 +233,7 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
     algebra = mvs[0].algebra
     symbolic = symbolic_pass(codegen, *mvs, name=name)
     func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic.args, symbolic.exprs, funcname=symbolic.name, cse=algebra.cse, output_mv_idx=symbolic.output_mv_idx)
-    return CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, symbolic.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray)
+    return CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, symbolic.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic.res_layout)
 
 
 def factor_out_coefficients(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
@@ -461,6 +478,7 @@ def _unpacking_target(values) -> str:
 
 
 def unflatten(template, flat):
+    """ Nest the values of `flat` into the same structure of lists and tuples as `template`. """
     it = iter(flat)
     def walk(t):
         return type(t)(walk(x) for x in t) if isinstance(t, (list, tuple)) else next(it)
@@ -630,6 +648,7 @@ def lambdify(
 
 
 class KingdonPrinter:
+    """ Writes the source code of the functions that :func:`lambdify` generates. """
     def __init__(self, printer=None, dummify=False):
         self._dummify = dummify
 

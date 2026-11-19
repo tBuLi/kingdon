@@ -1,3 +1,4 @@
+""" Visualization of multivectors in jupyter notebooks, using :code:`ganja.js`. """
 import math
 from collections import defaultdict
 from collections.abc import Callable
@@ -25,6 +26,7 @@ DEFAULT_STYLE = {
 
 
 def walker(encoded_generator, tree_types=TREE_TYPES):
+    """ Evaluate the nested generators made by :func:`encode` into nested lists. """
     result = []
     for item in encoded_generator:
         if isinstance(item, GeneratorType):
@@ -57,6 +59,7 @@ def encode_ndarray(arr: np.ndarray) -> dict:
     }
 
 def encode(o, tree_types=TREE_TYPES, root=False, graded=False):
+    """ Encode `o`, which may be nested, into what :code:`ganja.js` understands. """
     if root and isinstance(o, tree_types):
         yield from (encode(value, tree_types, graded=graded) for value in o)
     elif isinstance(o, tree_types):
@@ -81,6 +84,7 @@ def encode(o, tree_types=TREE_TYPES, root=False, graded=False):
 
 
 class GraphWidget(anywidget.AnyWidget):
+    """ Widget that draws multivectors with :code:`ganja.js`. Made by :meth:`Algebra.graph <kingdon.algebra.Algebra.graph>`. """
     _esm = pathlib.Path(__file__).parent / "graph.js"
 
     # Required arguments.
@@ -175,11 +179,11 @@ class GraphWidget(anywidget.AnyWidget):
             return []
         # Extract the draggable points.
         d = self.algebra.d
-        points = [s for s in self.pre_subjects if isinstance(s, MultiVector) and not s.shape]
+        points = [s for s in self.pre_subjects if isinstance(s, MultiVector) and not s._values_shape()]
         if self.algebra.r == 1 and (d == 3 or d == 4):  # PGA
-            points = [p for p in points if p.grades == (d - 1,) and not p.shape]
+            points = [p for p in points if p.grades == (d - 1,) and not p._values_shape()]
         elif self.options.get('conformal'):
-            points = [p for p in points if p.grades == (1,) and not p.shape]
+            points = [p for p in points if p.grades == (1,) and not p._values_shape()]
         return walker(encode(points, graded=self.graded))
 
     def _draggable_idxs(self):
@@ -191,11 +195,11 @@ class GraphWidget(anywidget.AnyWidget):
         # Extract the draggable points.
         d = self.algebra.d
         if self.algebra.r == 1 and (d == 3 or d == 4):  # PGA
-            filter_func = lambda s: isinstance(s, MultiVector) and s.grades == (d - 1,) and not s.shape
+            filter_func = lambda s: isinstance(s, MultiVector) and s.grades == (d - 1,) and not s._values_shape()
         elif self.options.get('conformal'):
-            filter_func = lambda s: isinstance(s, MultiVector) and s.grades == (1,) and not s.shape
+            filter_func = lambda s: isinstance(s, MultiVector) and s.grades == (1,) and not s._values_shape()
         else:
-            filter_func = lambda s: isinstance(s, MultiVector) and not s.shape
+            filter_func = lambda s: isinstance(s, MultiVector) and not s._values_shape()
         slot = 0
         for j, (pre_subject, subject) in enumerate(zip(self.pre_subjects, self.subjects)):
             if filter_func(pre_subject):

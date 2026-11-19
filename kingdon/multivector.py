@@ -1,14 +1,16 @@
+""" The :class:`MultiVector` and its predefined types, such as the k-vectors and the PGA types. """
 import operator
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import reduce, cached_property, wraps
+from numbers import Number
 from typing import ClassVar, TYPE_CHECKING
-from types import EllipsisType
+from types import EllipsisType, SimpleNamespace
 import re
 
-
-from sympy import Expr, Symbol, sympify, sinc, cos
+import numpy as np
+import sympy as sp
 from sympy.utilities.iterables import iterable
 
 import kingdon.operators as ops
@@ -21,11 +23,21 @@ if TYPE_CHECKING:
 class MultiVectorType(type):
     """
     MultiVector type allows typehinting for MultiVectors of a given shape.
-    For example, :code:`MultiVector[3]` is interpreted as a MultiVectors of shape (N, 3) by :code:`Algebra.compile`,
+    For example, :code:`MultiVector[3]` is interpreted as a MultiVector of shape (N, 3) by :code:`Algebra.compile`,
     where N is the number of blades in the multivector.
     An empty subscript adds no dimensions, so :code:`MultiVector[()] is MultiVector`.
+
+    A subscripted type can also be used as a base class, to make a type out of several multivectors.
+    For example, a line segment is two points: :code:`class LineSegment(Point[2]): pass`.
+    The two points are not part of the shape of a line segment, so a single line segment has shape :code:`()`.
+    To get at the points, cast the segment with :code:`segment.asmvtype(Point)`, which has shape :code:`(2,)`.
+    Use :code:`Point[None]` when the number of points is not fixed to represent an arbitrary polyline.
     """
-    def __getitem__(cls, item): return cls if item == () else (cls, item)
+    def __new__(mcs, name, bases, namespace, **kwargs):
+        cls = super().__new__(mcs, name, bases, namespace, **kwargs)
+        for base in namespace.get('__orig_bases__', ()):
+            if isinstance(base, Shape): cls._type_shape = tuple(base)
+        return cls
 
 
 class Shape(tuple):
@@ -42,7 +54,8 @@ class Shape(tuple):
     Since this is a :class:`tuple` subclass a shape still compares equal to the plain tuple with
     the same entries.
 
-    The repr echoes the typehint syntax of :class:`MultiVectorType`.
+    Subscripting a type also makes a shape, e.g. :code:`Vector[5]`. It can be used as a typehint
+    or as a base class, see :class:`MultiVectorType`.
     """
     def __new__(cls, shape=(), mvtype=None):
         self = super().__new__(cls, shape)
@@ -54,6 +67,14 @@ class Shape(tuple):
 
     def __reduce__(self):
         return tuple, (tuple(self),)
+
+    def __mro_entries__(self, bases):
+        return (self.mvtype,)
+
+
+def fits_type_shape(type_shape: tuple, shape: tuple) -> bool:
+    """ Does `shape` start with `type_shape`? A :code:`None` in `type_shape` matches any size. """
+    return len(shape) >= len(type_shape) and all(t in (None, s) for t, s in zip(type_shape, shape))
 
 
 def to_shape_tuple(func):
@@ -183,6 +204,32 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
     # (forces reflected (swapped) operands operations, like __radd__)
     __array_priority__: ClassVar[int] = 1
 
+    _type_shape: ClassVar[tuple] = ()
+
+    # Type checkers accept a subscript on a class with __class_getitem__, but not one that comes from the metaclass.
+    def __class_getitem__(cls, item):
+        return cls if item == () else Shape(item if isinstance(item, tuple) else (item,), cls)
+
+    def __eq__(self, other):
+        """
+        Exact equality of the coefficients, reducing array coefficients to a single boolean.
+        A blade missing on one side is zero there, and the fixed values of a type count as coefficients, so multivectors of different types can be equal.
+        """
+        if not isinstance(other, MultiVector):
+            return NotImplemented
+        if self.algebra != other.algebra or self._values_shape() != other._values_shape():
+            return False
+
+        def equal(a, b):
+            a, b = (np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (a, b))
+            result = a == b
+            return bool(result.all()) if hasattr(result, 'all') else bool(result)
+
+        if type(self) is type(other) and self._keys == other._keys:
+            return all(map(equal, self._values, other._values))
+        mine, theirs = (dict(mv.asmvtype().items()) for mv in (self, other))
+        return all(equal(mine.get(k, 0), theirs.get(k, 0)) for k in mine.keys() | theirs.keys())
+
     def __copy__(self):
         return self.fromkeysvalues(self.algebra, self._keys, self._values, raw=True)
 
@@ -236,7 +283,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         if isinstance(values, tuple):  # Values are always a list, e.g. so they can be updated inplace.
             values = list(values)
         if any(isinstance(v, str) for v in values):
-            converter = symbolcls or sympify
+            converter = symbolcls or sp.sympify
             values = [val if not isinstance(val, str) else converter(val) for val in values]
         if grades and not all(0 <= grade <= algebra.d for grade in grades):
             raise ValueError(f'Each grade in `grades` needs to be a value between 0 and {algebra.d}.')
@@ -244,6 +291,8 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         if len(keys) != len(values):
             raise TypeError('Length of `keys` and `values` have to match.')
         inst = cls.fromkeysvalues(algebra, keys, values, raw=cls._issymbolic(algebra, values))
+        if not fits_type_shape(cls._type_shape, shape := inst._values_shape()):
+            raise ValueError(f'The values of a {cls.__name__} need a shape that starts with {cls._type_shape}, but got {shape}.')
         return inst
 
     @classmethod
@@ -333,19 +382,22 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         :param full_layout: see :class:`~kingdon.multivector.MultiVector.sanitize_keys_grades`.
         """
         if symbolcls is None:
-            symbolcls = algebra.symbolcls or Symbol
+            symbolcls = algebra.symbolcls or sp.Symbol
         keys = cls.sanitize_keys_grades(algebra, keys, grades, full_layout)
         values = [symbolcls(f'{name}{algebra.bin2canon[k][1:]}') for k in keys]
         instance = cls.fromkeysvalues(algebra, keys, values, raw=True)
         return instance
 
     def keys(self) -> tuple:
+        """ Binary keys of the basis blades present in this multivector. """
         return self._keys
 
     def values(self) -> list:
+        """ Coefficients of the basis blades, in the order of :meth:`keys`. """
         return self._values
 
     def items(self):
+        """ Pairs of :meth:`keys` and :meth:`values`. """
         return zip(self._keys, self._values)
 
     def __len__(self):
@@ -369,30 +421,27 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
 
     @cached_property
     def type_number(self) -> int:
+        """ Integer whose bits mark which basis blades are present, in canonical order. """
         return int(''.join('1' if i in self.keys() else '0' for i in reversed(self.algebra.canon2bin.values())), 2)
 
     @cached_property
     @to_shape_tuple
     def shape(self) -> tuple:
-        """ Return the shape of the .values() attribute of this multivector. """
-        def _list_shape(v):
-            if isinstance(v, (list, tuple)) and v and isinstance(v[0], (list, tuple)):
-                inner = _list_shape(v[0])
-                if all(isinstance(w, (list, tuple)) and len(w) == len(v[0]) for w in v[1:]):
-                    return (len(v), *inner)
-            if v and hasattr(v[0], 'shape') and all(getattr(w, 'shape', None) == v[0].shape for w in v[1:]):
-                return (len(v), *v[0].shape)
-            return (len(v),)
+        """ The shape of this multivector. This is the shape of its .values() without the blade axis, and without the dimensions that the type itself is made of. """
+        return self._values_shape()[len(self._type_shape):]
 
-        if hasattr(self._values, 'shape'):
-            return self._values.shape[1:]
-        if self._values:
-            first = self._values[0]
-            if hasattr(first, 'shape') and all(getattr(v, 'shape', None) == first.shape for v in self._values[1:]):
-                return first.shape
-            if isinstance(first, (list, tuple)) and all(isinstance(v, (list, tuple)) and len(v) == len(first) for v in self._values[1:]):
-                return _list_shape(first)
-        return ()
+    def _values_shape(self) -> tuple:
+        """ The shape of the .values() attribute of this multivector without the blade axis. Coefficients of different shapes broadcast, so a python number next to arrays takes their shape. """
+        def shape(values):
+            if not isinstance(values, (list, tuple)):
+                return getattr(values, 'shape', ())
+            if not values:
+                return (0,)
+            shapes = {shape(v) for v in values}
+            # Only broadcast when needed, since broadcast_shapes is slow compared to the common case of equal shapes.
+            return (len(values), *(shapes.pop() if len(shapes) == 1 else np.broadcast_shapes(*shapes)))
+
+        return shape(self._values)[1:]
 
     @property
     def type_layout(self) -> dict[int, float | EllipsisType]:
@@ -428,7 +477,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         res_layout.update({k: ... for k in items})
         if res_layout:
             from .codegen import resolve_layout
-            MVType, _ = resolve_layout(self.algebra._type_layouts, res_layout, default=self.algebra.mvtype)
+            MVType, _ = resolve_layout(self.algebra._type_layouts, res_layout, default=self.algebra.mvtype, shape=self._type_shape)
         else:
             MVType = self.algebra.mvtype
         return MVType.fromkeysvalues(self.algebra, tuple(items.keys()), list(items.values()), raw=self.issymbolic)
@@ -436,7 +485,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
     @staticmethod
     def _issymbolic(algebra, values) -> bool:
         """ True if any of the `values` is a Symbol, False otherwise. """
-        symbol_classes = (Expr, RationalPolynomial)
+        symbol_classes = (sp.Expr, RationalPolynomial)
         if algebra.codegen_symbolcls:
             # Allowed symbol classes. codegen_symbolcls might refer to a constructor (method): get the class instead.
             symbolcls = algebra.codegen_symbolcls
@@ -449,6 +498,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         return self._issymbolic(self.algebra, self.values())
 
     def neg(self):
+        """ Negation: :code:`-x`. """
         return self.algebra.neg(self)
 
     __neg__ = neg
@@ -470,6 +520,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         return self.algebra.conjugate(self)
 
     def sqrt(self):
+        """ Square root. """
         return self.algebra.sqrt(self)
 
     def square(self):
@@ -477,9 +528,11 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         return self.algebra.square(self)
 
     def normsq(self):
+        r""" Squared norm: :math:`x \widetilde{x}`. """
         return self.algebra.normsq(self)
 
     def norm(self):
+        r""" Norm: :math:`\sqrt{x \widetilde{x}}`. """
         normsq = self.normsq()
         return normsq.sqrt()
 
@@ -509,7 +562,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
 
         def print_value(val):
             s = str(val)
-            if isinstance(val, Expr):
+            if isinstance(val, sp.Expr):
                 if val.is_Symbol:
                     return s
                 return f"({s})"
@@ -556,11 +609,16 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
 
     def __getitem__(self, item):
         values = self.values()
+        type_dims = (slice(None),) * len(self._type_shape)
+        if type_dims and not isinstance(item, tuple):
+            item = (item,)
         if not isinstance(values, (tuple, list)):  # Assume it obeys the python array API
             if not isinstance(item, tuple):
                 item = (item,)
-            return_values = values[(slice(None), *item)]
+            return_values = values[(slice(None), *type_dims, *item)]
         elif values and all(iterable(value) for value in values):
+            if type_dims:
+                item = (*type_dims, *item)
             if isinstance(values[0], (list, tuple)) and isinstance(item, tuple):  # These can only be sliced with one integer at a time.
                 return_values = values.__class__(reduce(operator.getitem, item, value) for value in values)
             else:
@@ -577,6 +635,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
 
         if not isinstance(indices, tuple):
             indices = (indices,)
+        indices = (*(slice(None),) * len(self._type_shape), *indices)
 
         if isinstance(self.values(), (tuple, list)):
             for self_values, other_value in zip(self.values(), values):
@@ -642,6 +701,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
 
     @cached_property
     def free_symbols(self) -> set:
+        """ Union of the free symbols in the coefficients. """
         return reduce(operator.or_, (v.free_symbols for v in self.values() if hasattr(v, "free_symbols")), set())
 
     def map(self, func) -> "MultiVector":
@@ -704,7 +764,7 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         MVType = MVType or self.algebra.mvtype
         if type(self) == MVType:
             return self
-        if layout := self.type_layout:
+        if (layout := self.type_layout) and layout != self.algebra._type_layouts.get(MVType):  # Types with the same layout hold the same values.
             # Sort the layout to canonical order, since a layout may be in whatever order its type likes.
             layout = {k: layout[k] for k in self.algebra.canon2bin.values() if k in layout}
             keysvalues = tuple((k, v if v != ... else getattr(self, self.algebra.bin2canon[k]))
@@ -739,24 +799,31 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
         return res * x if odd else res
 
     def outerexp(self):
+        """ Outer exponential, see :func:`~kingdon.operators.outerexp`. """
         return self.algebra.outerexp(self)
 
     def outersin(self):
+        """ Outer sine, see :func:`~kingdon.operators.outersin`. """
         return self.algebra.outersin(self)
 
     def outercos(self):
+        """ Outer cosine, see :func:`~kingdon.operators.outercos`. """
         return self.algebra.outercos(self)
 
     def outertan(self):
+        """ Outer tangent, see :func:`~kingdon.operators.outertan`. """
         return self.algebra.outertan(self)
 
     # TODO: perhaps exp should a function not a method?
     def exp(self: "Bivector", cosh=None, sinhc=None, sqrt=None) -> "Bireflection":
         r"""
         Calculate the exponential of simple bivectors, meaning a bivector that squares to a scalar.
-        Works for python float, int and complex dtypes, and for symbolic expressions using sympy.
-        For more control, it is possible to explicitly provide a `cosh`, `sinhc`, and `sqrt` function.
+        Works for python numbers, for symbolic expressions using sympy, and for arrays that implement :code:`__array_namespace__` of the array API standard, such as numpy and jax arrays.
+        For other coefficients, or for more control, it is possible to explicitly provide a `cosh`, `sinhc`, and `sqrt` function.
         If you provide one, you must provide all.
+
+        Each element of an array gets the formula that fits its square, and the coefficients keep their dtype, be it real or complex.
+        A :code:`NotImplementedError` is raised for a bivector that is not simple.
 
         The argument to `sqrt` is the scalar :math:`s = \langle x^2 \rangle_0`, while the input to the
         `cosh` and `sinhc` functions is the output of the sqrt function applied to :math:`s`.
@@ -769,51 +836,110 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
             x = alg.bivector(e12=1)
             x.exp(
                 cosh=np.cos,
-                sinhc=np.sinc,
+                sinhc=lambda l: np.sinc(l / np.pi),
                 sqrt=lambda s: (-s)**0.5,
             )
         """
-        ll = (-self.normsq()).filter()
-        if ll.grades and ll.grades != (0,):
-            raise NotImplementedError(
-                'Currently only elements that square to a scalar (i.e. are simple) can be exponentiated.'
+        square = _simple_square(self)
+        if all(f is not None for f in (cosh, sinhc, sqrt)):
+            length = sqrt(square)
+            return self * sinhc(length) + cosh(length)
+
+        if isinstance(square, Number) and square == 0:
+            # Adding the blade rather than the number 1 lets the algebra find the type of the result, e.g. a Translation.
+            return self + self.algebra.blades.e
+
+        if self.issymbolic:
+            # sin(x)/x rather than sinc, which sympy can not simplify away when taking the logarithm of the result.
+            length = (-square) ** sp.S.Half
+            return self * sp.Piecewise((1, sp.Eq(square, 0)), (sp.sin(length) / length, True)) + sp.cos(length)
+
+        xp, zero, hyperbolic, length = _branches(square)
+        # Zero for rotations, whose cosh would overflow for large angles.
+        hyperbolic_length = xp.where(hyperbolic, length, 0)
+        c = xp.where(hyperbolic, xp.cosh(hyperbolic_length), xp.cos(length))
+        s = xp.where(hyperbolic, xp.sinh(hyperbolic_length), xp.sin(length)) / length
+        return self * xp.where(zero, 1, s) + xp.where(zero, 1, c)
+
+    def log(self: "Bireflection", atanh=None, sqrt=None) -> "Bivector":
+        r"""
+        Calculate the principal logarithm of a simple rotor.
+
+        For :math:`R = c + V`, where :math:`V^2` is scalar, rotations use :math:`V\,\operatorname{atan2}(\sqrt{-V^2}, c)/\sqrt{-V^2}`.
+        Boosts and dilations use :math:`V\,\operatorname{atanh}(\sqrt{V^2}/c)/\sqrt{V^2}`, and translations give :math:`V/c`.
+        Positive scalar rescaling leaves the result unchanged.
+
+        Rotation logarithms have magnitude at most :math:`\pi`; whole windings cannot be recovered.
+        For boosts, dilations and translations :math:`R` and :math:`-R` have the same logarithm, and where :math:`V^2 > c^2` the result is :code:`nan`.
+        As for :meth:`exp`, a :code:`NotImplementedError` is raised when :math:`V` is not simple, or when :math:`R` has grades other than 0 and 2.
+
+        It is possible to explicitly provide an `atanh` and `sqrt` function.
+        If you provide one, you must provide both.
+        The argument to `sqrt` is the scalar :math:`s = \langle V^2 \rangle_0`. With :code:`l = sqrt(s)` and the norm :code:`r = (c*c - s) ** 0.5`,
+        the logarithm is the half-angle formula :code:`V * 2 * atanh(l / (r + c)) / l`, which covers rotations up to :math:`\pi` without a two-argument inverse.
+        Just as :meth:`exp` takes `cos` as `cosh` for a rotation, `log` takes `atan` as `atanh`.
+        Since :code:`l` is zero for a translation, the provided functions can not give its logarithm.
+
+        For example, for a simple rotation `kingdon`'s implementation is equivalent to
+
+        .. code-block ::
+
+            alg = Algebra(2)
+            R = alg.bivector(e12=1).exp()
+            R.log(
+                atanh=np.arctan,
+                sqrt=lambda s: (-s)**0.5,
             )
 
-        ll = ll.e
-        if sqrt is None and cosh is None and sinhc is None:
-            if isinstance(ll, Expr):
-                sqrt = lambda x: (-x) ** 0.5
-                cosh = cos
-                sinhc = sinc
-            elif isinstance(ll, (float, int)) and ll > 0:
-                sqrt = lambda x: x ** 0.5
-                import numpy as np
-                cosh = np.cosh
-                sinhc = lambda x: np.sinh(x) / x
-            elif isinstance(ll, (float, int)) and ll == 0:
-                sqrt = lambda x: x ** 0.5
-                import numpy as np
-                cosh = sinhc = lambda x: self.algebra.blades.e
-            else:
-                # Assume numpy
-                sqrt = lambda x: (-x) ** 0.5
-                import numpy as np
-                cosh = np.cos
-                sinhc = lambda x: np.sinc(x / np.pi)
+        See Graded Symmetry Groups: Plane and Simple, section 9.3:
+        https://arxiv.org/html/2107.03771v1#S9.SS3
+        """
+        if any(grade not in (0, 2) for grade in self.grades) and self != self.grade(0, 2):
+            raise NotImplementedError('Only the logarithm of an element with just a scalar and a bivector part is supported.')
+        bivector = self.grade(2)
+        square, scalar = _simple_square(bivector), self.e
+        if atanh is not None and sqrt is not None:
+            length = sqrt(square)
+            # Not the given sqrt, which can flip the sign of its argument.
+            norm = (scalar * scalar - square) ** 0.5
+            return bivector * (2 * atanh(length / (norm + scalar)) / length)
 
-        l = sqrt(ll)
-        return self * sinhc(l) + cosh(l)
+        if self.issymbolic:
+            square = sp.sympify(square)
+            if square == 0:
+                return bivector / scalar
+            length = abs(square) ** sp.S.Half
+            # Written as a logarithm of exponentials atanh simplifies, such that the logarithm of a symbolic boost gives back its bivector.
+            return bivector * sp.Piecewise((1 / scalar, sp.Eq(square, 0)),
+                                           (sp.atanh(length / scalar).rewrite(sp.log).rewrite(sp.exp).simplify() / length, square > 0),
+                                           (sp.atan2(length, scalar) / length, True))
+
+        # Adding zero times the other gives a python number the shape, dtype and device of an array next to it.
+        square, scalar = square + 0 * scalar, scalar + 0 * square
+        xp, zero, hyperbolic, length = _branches(square)
+        ratio = xp.where(hyperbolic, length, 0) / xp.where(hyperbolic, scalar, 1)
+        # atan2(l, c) as 2 atan(l / (r + c)) with r the norm, since atan2 does not take complex numbers.
+        # For a negative c the equal 2 atan((r - c) / l) avoids the cancellation in r + c.
+        norm = xp.sqrt(scalar * scalar + length * length)
+        positive = scalar == xp.abs(scalar)
+        half_angle = xp.where(positive, length / (norm + xp.where(positive, scalar, norm)), (norm - scalar) / length)
+        angle = xp.where(hyperbolic, xp.atanh(ratio), 2 * xp.atan(half_angle))
+        return bivector * (xp.where(zero, 1, angle / length) / xp.where(zero, scalar, 1))
 
     def polarity(self):
+        """ Polarity dual, see :meth:`dual`. """
         return self.algebra.polarity(self)
 
     def unpolarity(self):
+        """ Inverse of :meth:`polarity`. """
         return self.algebra.unpolarity(self)
 
     def hodge(self):
+        """ Hodge dual, see :meth:`dual`. """
         return self.algebra.hodge(self)
 
     def unhodge(self):
+        """ Inverse of :meth:`hodge`. """
         return self.algebra.unhodge(self)
 
     def dual(self, kind='auto'):
@@ -867,15 +993,52 @@ class KVector(MultiVector):
     def layout(cls, algebra, name):
         return algebra.mvtype.fromname(algebra, name, grades=cls.layout_grades,
                                        symbolcls=algebra.codegen_symbolcls or RationalPolynomial.fromname)
-class Scalar(KVector): layout_grades = (0,)
-class Vector(KVector): layout_grades = (1,)
-class Bivector(KVector): layout_grades = (2,)
-class Trivector(KVector): layout_grades = (3,)
-class Quadvector(KVector): layout_grades = (4,)
-class Pentavector(KVector): layout_grades = (5,)
-class Hexavector(KVector): layout_grades = (6,)
-class Heptavector(KVector): layout_grades = (7,)
-class Octovector(KVector): layout_grades = (8,)
+
+
+class Scalar(KVector):
+    """ Type of scalars (grade 0). """
+    layout_grades = (0,)
+
+
+class Vector(KVector):
+    """ Type of vectors (grade 1). """
+    layout_grades = (1,)
+
+
+class Bivector(KVector):
+    """ Type of bivectors (grade 2). """
+    layout_grades = (2,)
+
+
+class Trivector(KVector):
+    """ Type of trivectors (grade 3). """
+    layout_grades = (3,)
+
+
+class Quadvector(KVector):
+    """ Type of quadvectors (grade 4). """
+    layout_grades = (4,)
+
+
+class Pentavector(KVector):
+    """ Type of pentavectors (grade 5). """
+    layout_grades = (5,)
+
+
+class Hexavector(KVector):
+    """ Type of hexavectors (grade 6). """
+    layout_grades = (6,)
+
+
+class Heptavector(KVector):
+    """ Type of heptavectors (grade 7). """
+    layout_grades = (7,)
+
+
+class Octovector(KVector):
+    """ Type of octovectors (grade 8). """
+    layout_grades = (8,)
+
 
 # k-reflections
 class Bireflection(MultiVector):
@@ -970,6 +1133,41 @@ def _zeros_like(x):
     return x[None][:0].sum(axis=0)
 
 
+def _simple_square(x):
+    """ The scalar that the simple element `x` squares to, raising a NotImplementedError when its square has other grades. """
+    square = x.square()
+    if square.grades not in ((), (0,)) and square != square.grade(0):
+        raise NotImplementedError('Only simple elements, meaning elements that square to a scalar, are supported.')
+    return square.e
+
+
+def _branches(square):
+    r"""
+    The array namespace of `square`, where it is zero, where it is a positive real number, and the length :math:`\sqrt{\pm s}`, which is real for a real `square`.
+    Zeros are replaced by one before taking the root, so that no element gives a nan or inf in a branch of :code:`where` that is not selected,
+    since the backend evaluates both branches, and so does its gradient.
+    """
+    xp = _namespace(square)
+    zero = square == 0
+    # Comparing to the absolute value rather than ordering also finds the positive reals among complex numbers.
+    hyperbolic = (square != 0) & (square == xp.abs(square))
+    length = xp.sqrt(xp.where(zero, 1, xp.where(hyperbolic, square, -square)))
+    return xp, zero, hyperbolic, length
+
+
+def _namespace(x):
+    """ The namespace with the array API functions for `x`. """
+    if isinstance(x, Number):
+        # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
+        return SimpleNamespace(
+            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=lambda x: x ** 0.5,
+            cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
+        )
+    if hasattr(x, '__array_namespace__'):
+        return x.__array_namespace__()
+    raise TypeError(f'{type(x).__name__} does not implement __array_namespace__ of the array API standard, so its functions are unknown. Provide them instead, see the docstring.')
+
+
 def _union_keys(mvs: list[MultiVector]) -> tuple[int, ...]:
     """
     The keys of a multivector able to hold all of `mvs`: the union of their keys, ordered
@@ -1048,4 +1246,12 @@ def stack(mvs: list[MultiVector], stack_func=None) -> MultiVector[None]:
         stack_func = mvs[0].algebra.values_asarray
     keys = _union_keys(mvs)
     per_key = zip(*(_coefficients(mv, keys) for mv in mvs))
-    return type(mvs[0]).fromkeysvalues(mvs[0].algebra, keys, stack_func([stack_func(vals) for vals in per_key]))
+
+    def stack_after(vals, type_ndim):
+        """ Stack `vals` such that the new dimension comes after the first `type_ndim` dimensions. """
+        if not type_ndim:
+            return stack_func(vals)
+        return stack_func([stack_after([v[i] for v in vals], type_ndim - 1) for i in range(len(vals[0]))])
+
+    type_ndim = len(mvs[0]._type_shape)
+    return type(mvs[0]).fromkeysvalues(mvs[0].algebra, keys, stack_func([stack_after(vals, type_ndim) for vals in per_key]))

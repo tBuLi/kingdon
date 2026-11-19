@@ -1,3 +1,4 @@
+""" The :class:`Algebra`, which holds the signature, basis and blades of a geometric algebra, and the operators acting on its multivectors. """
 import inspect
 import operator
 import re
@@ -6,6 +7,7 @@ from functools import partial, reduce, cached_property
 from collections import Counter
 from dataclasses import dataclass, field, fields, InitVar
 from collections.abc import Mapping, Callable
+from types import new_class
 import warnings
 
 import sympy
@@ -54,8 +56,8 @@ class Algebra:
         This will still be more sparse than computing with a full multivector, but not as sparse as possible.
         It does however, vastly reduce the number of possible expressions that have to be symbolically optimized.
     :param graded: Deprecated alias for :code:`full_layout`, which raises a :class:`FutureWarning` when given.
-    :param extra_types: multivector types to use in addition to the standard ones already provided by kingdon. See :ref:`multivector types <Multivector Types>`.
-    :param types: Complete list of multivector types to use. This will replace the standard ones. See :ref:`multivector types <Multivector Types>`.
+    :param extra_types: multivector types to use in addition to the standard ones already provided by kingdon. See :ref:`multivector types <usage:Multivector Types>`.
+    :param types: Complete list of multivector types to use. This will replace the standard ones. See :ref:`multivector types <usage:Multivector Types>`.
     :param simplify: If :code:`True` (default), we attempt to simplify as much as possible. Setting this to
         :code:`False` will reduce the number of calls to simplify. However, it seems that :code:`True` is still faster,
         because it keeps sympy expressions from growing too large, which makes both symbolic computations and
@@ -138,6 +140,7 @@ class Algebra:
     extra_types: InitVar[list | None] = None
     types: list = field(default_factory=list, repr=False, compare=False)
     _type_layouts: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _type_shape_siblings: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     mvtype: MultiVectorType = field(default=MultiVector, init=False, repr=False, compare=False)  # Multivector baseclass
 
     # Codegen & call customization.
@@ -243,10 +246,12 @@ class Algebra:
                 if self.d >= 2: self.types.extend([Bireflection])
                 if extra_types: self.types.extend(extra_types)
             # Dynamically generate classes for types if they are not already.
-            self.types = [type(t['name'], (self.mvtype,), {'layout': t['layout']}) if isinstance(t, dict) else t
+            self.types = [new_class(t['name'], (self.mvtype[t.get('shape', ())],), exec_body=lambda ns, t=t: ns.update(layout=t['layout'])) if isinstance(t, dict) else t
                           for t in self.types]
             self._type_layouts = {cls: layout for cls in self.types
                                   if (layout := self._bind_layout(cls, name='x'))}  # an empty layout matches an empty result at zero cost in resolve_layout, and would beat every other type.
+            siblings = {cls: [c for c, L in self._type_layouts.items() if L == layout] for cls, layout in self._type_layouts.items()}
+            self._type_shape_siblings = {cls: sibs for cls, sibs in siblings.items() if any(c._type_shape for c in sibs)}
 
             # Add mv constructors to the algebra
             for cls in self._type_layouts: setattr(self, cls.__name__.lower(), partial(cls, self))
@@ -561,7 +566,7 @@ class Algebra:
 
         Will create
 
-        .. image :: ../docs/_static/graph_triangle.png
+        .. image :: /_static/graph_triangle.png
             :scale: 50%
             :align: center
 
@@ -590,7 +595,7 @@ class Algebra:
         - :class:`~kingdon.multivector.MultiVector`: rendered according to its grade and the
           algebra's signature, e.g. as a point, line, plane, circle, sphere, etc.
           A multivector with array-valued coefficients (e.g. :code:`numpy` arrays) is unpacked
-          into the individual multivectors it represents, see :ref:`Meshes and point clouds`.
+          into the individual multivectors it represents, see :ref:`usage:Meshes and point clouds`.
         - :code:`int`: a hexadecimal color such as :code:`0x224488`, which sets the color of all
           subsequent subjects until the next color.
         - :code:`str`: a label, drawn at the position of the last drawn subject. Strings starting
@@ -622,8 +627,8 @@ class Algebra:
         .. code-block ::
 
             v = alg.upoint(vertices.T).dual()  # Point[(N,)]
-            facets = v[faces]                  # Point[(M, 3)]
-            alg.graph(0xEE8888, facets, 0x000000, v, pointRadius=0.2)
+            triangles = v[faces]               # Point[(M, 3)]
+            alg.graph(0xEE8888, triangles, 0x000000, v, pointRadius=0.2)
 
         Build the points as :code:`upoint(...).dual()` rather than :code:`point(vertices.T)`: the
         positional values of a type are its free coefficients in layout order, which for a
