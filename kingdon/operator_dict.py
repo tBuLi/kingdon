@@ -412,6 +412,9 @@ class Map(BinaryOperators):
             return self.codes(*args)
         return _bind_arguments(self, *args)
 
+    def __neg__(self):
+        return self.algebra.neg(self)
+
     def __pow__(self, power):
         """ This Map applied :code:`power` times to its own output. """
         if power != int(power) or power < 0:
@@ -635,7 +638,7 @@ def _compose(f: Map, args) -> Map:
     operand takes the open arguments of the first.
     """
     operator = f.operator
-    if isinstance(operator, UnaryOperatorDict):
+    if isinstance(operator, UnaryOperatorDict) and operator.codegen is not ops.neg:
         raise TypeError(f'{operator.name} of a Map means that operation on the Map itself, which does not exist yet.')
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a Map operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
