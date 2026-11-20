@@ -238,8 +238,8 @@ class OperatorDict(Mapping):
         """
         # List comprehensions, because they are inlined and this is the hot path.
         mvs = [mv if isinstance(mv, MultiVector) else Scalar.fromkeysvalues(self.algebra, (0,), [mv]) for mv in mvs]
-        for mv in mvs[1:]:
-            if mvs[0].algebra != mv.algebra:
+        for mv in mvs:
+            if self.algebra != mv.algebra:
                 raise AlgebraError("Cannot multiply elements of different algebra's.")
         types_in = tuple([(type(mv), mv.keys()) for mv in mvs])
         return (self.operator_dict.get(types_in) or _code_for(self, types_in, [mv.shape for mv in mvs]))(*mvs)

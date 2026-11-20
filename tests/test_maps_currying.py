@@ -194,6 +194,15 @@ def test_curried_argument_from_another_algebra_raises_algebra_error(alg):
         alg.gp(sample(Algebra(4).vector))
 
 
+def test_curried_map_checks_the_open_arguments_algebra():
+    alg = Algebra(2)
+    a = alg.vector([1, 2])
+    product = alg.gp(a)
+    assert same(product(Algebra(2).vector([1, 2])), a * a)
+    with pytest.raises(AlgebraError):
+        product(Algebra(0, 2).vector([1, 2]))
+
+
 def test_curried_map_prints_each_argument_in_its_position(alg, x):
     f = add_f(alg)
     assert repr(f(x)) == 'f(a, MultiVector, MultiVector)'
