@@ -204,7 +204,7 @@ Negative and fractional powers raise a :class:`ValueError`, because they are kep
     >>> (rotate ** 0)(a) == a
     True
 
-Both :code:`-f` and :code:`alg.neg(f)` negate the output of a Map pointwise, so :code:`(-f)(*args) == -f(*args)`.
+:code:`-f`, :code:`f.neg()` and :code:`alg.neg(f)` negate the output of a Map pointwise, so :code:`(-f)(*args) == -f(*args)`.
 Other built-in unary operations, such as :code:`~f` and :code:`alg.reverse(f)`, raise a :class:`TypeError`.
 
 Multilinearity and the kernel

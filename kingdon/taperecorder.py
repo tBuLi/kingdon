@@ -3,13 +3,13 @@ from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 from functools import cached_property, partialmethod
 import re
-from kingdon.multivector import BinaryOperators, Scalar, MultiVector, MultiVectorType
+from kingdon.multivector import AlgebraOperators, Scalar, MultiVector, MultiVectorType
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
 
 @dataclass(init=False)
-class TapeRecorder(BinaryOperators):
+class TapeRecorder(AlgebraOperators):
     #TODO: Create common baseclass for TapeRecorder and Multivector?
     algebra: "Algebra"
     expr: str
@@ -124,7 +124,6 @@ class TapeRecorder(BinaryOperators):
 
     # Unary operators
     inv = partialmethod(unary_operator, operator='inv')
-    neg = __neg__ = partialmethod(unary_operator, operator='neg')
     reverse = __invert__ = partialmethod(unary_operator, operator='reverse')
     involute = partialmethod(unary_operator, operator='involute')
     conjugate = partialmethod(unary_operator, operator='conjugate')

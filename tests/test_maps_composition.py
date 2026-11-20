@@ -318,17 +318,17 @@ def test_negative_or_fractional_power_raises_value_error(f):
 
 def test_pointwise_negation(alg, h, a, b):
     for f, args in ((h(Vector, Vector), (a, b)), (h(a, Vector), (b,))):
-        for negated in (-f, alg.neg(f)):
+        for negated in (-f, f.neg(), alg.neg(f)):
             assert negated.arguments == f.arguments
             assert same(negated(*args), -f(*args))
     assert same((alg.neg ** 2)(a), a)
 
 
 def test_other_unary_operations_raise_on_a_map(alg, f):
-    for unary in (operator.invert, abs, alg.reverse, alg.square, alg.inv):
+    for unary in (operator.invert, abs, alg.reverse, alg.reverse(Vector), alg.square, alg.inv):
         with pytest.raises(TypeError):
             unary(f)
-    assert not any(hasattr(f, name) for name in ('neg', 'reverse', 'square', 'inv', 'dual', 'exp', 'map', 'filter'))
+    assert not any(hasattr(f, name) for name in ('reverse', 'square', 'inv', 'dual', 'exp', 'map', 'filter'))
 
 
 def test_list_returning_operators_raise_in_composition(alg, f, h, a, b, x):
