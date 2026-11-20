@@ -21,7 +21,7 @@ from kingdon.operator_dict import Map, OperatorDict, UnaryOperatorDict, call_dir
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
-    MultiVector, MultiVectorType,
+    AlgebraOperators, MultiVector, MultiVectorType,
     Scalar, Vector, Bivector, Trivector, Quadvector, Pentavector, Hexavector, Heptavector, Octovector, # k-vectors
     Bireflection, # compositions
     Direction, EVector, UPoint, Point, Translation,  # PGA Types.
@@ -225,10 +225,15 @@ class Algebra:
 
         # A large algebra does direct computation instead of codegen.
         code_generator = {'code_generator': call_directly} if self.large else {}
-        self.registry = {f.name: Map((UnaryOperatorDict if f.metadata.get('unary') else OperatorDict)(name=f.name, algebra=self, codegen=f.metadata['codegen'], shares=f.metadata.get('shares', False), **code_generator))
-                         for f in fields(self) if 'codegen' in f.metadata}
-        for name, op in self.registry.items():
-            setattr(self, name, op)
+        self.registry = {}
+        for f in fields(self):
+            if 'codegen' in f.metadata:
+                cls = UnaryOperatorDict if f.metadata.get('unary') else OperatorDict
+                op_dict = cls(name=f.name, algebra=self, codegen=f.metadata['codegen'],
+                              shares=f.metadata.get('shares', False), **code_generator)
+                op = Map(op_dict, accepts_maps=hasattr(AlgebraOperators, f.name))
+                self.registry[f.name] = op
+                setattr(self, f.name, op)
 
         self._kvectors = []
         if self.large:

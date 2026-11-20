@@ -88,8 +88,14 @@ def to_shape_tuple(func):
     return wrapper
 
 
-class BinaryOperators:
-    """ The binary operators of the algebra as methods and as Python operators, for anything with an :code:`algebra`. """
+class AlgebraOperators:
+    """ Algebra operations shared by multivectors, maps and tape recorders. """
+    def neg(self):
+        """ Negation: :code:`-x`. """
+        return self.algebra.neg(self)
+
+    __neg__ = neg
+
     def gp(self, other):
         return self.algebra.gp(self, other)
 
@@ -195,7 +201,7 @@ class BinaryOperators:
 
 
 @dataclass(init=False)
-class MultiVector(BinaryOperators, metaclass=MultiVectorType):
+class MultiVector(AlgebraOperators, metaclass=MultiVectorType):
     algebra: "Algebra"
     _values: list = field(default_factory=list)
     _keys: tuple[int] = field(default_factory=tuple)
@@ -496,12 +502,6 @@ class MultiVector(BinaryOperators, metaclass=MultiVectorType):
     def issymbolic(self):
         """ True if this mv contains Symbols, False otherwise. """
         return self._issymbolic(self.algebra, self.values())
-
-    def neg(self):
-        """ Negation: :code:`-x`. """
-        return self.algebra.neg(self)
-
-    __neg__ = neg
 
     def __invert__(self):
         """ Reversion """

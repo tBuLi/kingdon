@@ -35,7 +35,7 @@ import numpy as np
 
 import kingdon.operators as ops
 from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, open_output_index, resolve_layout, symbolic_pass
-from kingdon.multivector import BinaryOperators, MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
+from kingdon.multivector import AlgebraOperators, MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
@@ -343,7 +343,7 @@ class CurryingCache:
 
 
 @dataclass(eq=False)
-class Map(BinaryOperators):
+class Map(AlgebraOperators):
     """
     A function from multivectors to a multivector that an algebra can
     generate code for. It is an operator with the declared type of each
@@ -358,6 +358,7 @@ class Map(BinaryOperators):
     """
     operator: OperatorDict
     _arguments: tuple = None
+    accepts_maps: bool = field(default=True, repr=False)
     algebra: Algebra = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -411,9 +412,6 @@ class Map(BinaryOperators):
         if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):
             return self.codes(*args)
         return _bind_arguments(self, *args)
-
-    def __neg__(self):
-        return self.algebra.neg(self)
 
     def __pow__(self, power):
         """ This Map applied :code:`power` times to its own output. """
@@ -600,8 +598,8 @@ def _with_arguments(f: Map, arguments: tuple) -> Map:
     if all(new is old for new, old in zip(arguments, f.arguments)):
         return f
     if all(isinstance(a, MultiVectorType) for a in arguments):
-        return _cached(f.operator._maps, arguments, lambda: Map(f.operator, arguments))
-    new = Map(f.operator, arguments)
+        return _cached(f.operator._maps, arguments, lambda: replace(f, _arguments=arguments))
+    new = replace(f, _arguments=arguments)
     _batch_shape(new)  # Curried arguments that do not broadcast raise here.
     return new
 
@@ -638,7 +636,7 @@ def _compose(f: Map, args) -> Map:
     operand takes the open arguments of the first.
     """
     operator = f.operator
-    if isinstance(operator, UnaryOperatorDict) and operator.codegen is not ops.neg:
+    if not f.accepts_maps:
         raise TypeError(f'{operator.name} of a Map means that operation on the Map itself, which does not exist yet.')
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a Map operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
