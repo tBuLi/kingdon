@@ -34,7 +34,7 @@ import string
 import numpy as np
 
 import kingdon.operators as ops
-from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, resolve_layout, symbolic_pass
+from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, open_output_index, resolve_layout, symbolic_pass
 from kingdon.multivector import BinaryOperators, MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -531,6 +531,8 @@ def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
         held = lambda func: partial(func, coefficients)
     else:
         code = _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: mv.shape))
+        if code.output_mv_idx is not None:
+            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, _curried_values(f)))
         of = (lambda mv: mv) if isinstance(code, DirectExpression) else (lambda mv: mv.values())
         held = lambda func: lambda *given: func(*_with_curried(f, given, of))
     return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(getattr(code, _curried_func_name(f))))

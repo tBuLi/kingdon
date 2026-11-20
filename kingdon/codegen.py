@@ -329,6 +329,15 @@ class CurriedCode:
     symbols: list[list[str]]  # The symbols of each of the other multivectors.
 
 
+def open_output_index(output, curried):
+    """Translate the destination index to the open argument list."""
+    if output is None:
+        return None
+    if output in curried:
+        raise TypeError('Cannot curry the destination of an in-place operator.')
+    return output - sum(i < output for i in curried)
+
+
 def do_compile_curried(symbolic: SymbolicPass, algebra, curried: tuple[int, ...], lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CurriedCode:
     """
     Generate the code of a Map with the multivectors at the positions in
@@ -341,6 +350,7 @@ def do_compile_curried(symbolic: SymbolicPass, algebra, curried: tuple[int, ...]
     """
     lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
     wrapper = wrapper or (lambda func: func)
+    output = open_output_index(symbolic.output_mv_idx, curried)
     held = {arg: values for i, (arg, values) in enumerate(symbolic.args.items()) if i in curried}
     remaining = {arg: values for i, (arg, values) in enumerate(symbolic.args.items()) if i not in curried}
     symbols = [[_rp_var_name(v) for v in flatten(values)] for values in remaining.values()]
@@ -350,9 +360,11 @@ def do_compile_curried(symbolic: SymbolicPass, algebra, curried: tuple[int, ...]
     coefficients, exprs = factor_out_coefficients(symbolic.exprs, set().union(*symbols), prefix)
     names = [f'{prefix}{i}' for i in range(len(coefficients))]
     calculate = lambdifier(held, coefficients, funcname=f'{symbolic.name}_coefficients', cse=algebra.cse)
-    func = lambdifier({prefix: [RationalPolynomial.fromname(name) for name in names], **remaining}, exprs, funcname=f'{symbolic.name}_curried', cse=algebra.cse)
+    # The generated function takes the coefficients before the open arguments.
+    options = {'output_mv_idx': output + 1} if output is not None else {}
+    func = lambdifier({prefix: [RationalPolynomial.fromname(name) for name in names], **remaining}, exprs, funcname=f'{symbolic.name}_curried', cse=algebra.cse, **options)
     return CurriedCode(CompiledExpression(algebra, (), calculate, None, wrapped_func=wrapper(calculate)),
-                   CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, wrapped_func=wrapper(func), values_asarray=values_asarray, simplify=True), exprs, names, symbols)
+                   CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, output_mv_idx=output, wrapped_func=wrapper(func), values_asarray=values_asarray, simplify=True), exprs, names, symbols)
 
 
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:

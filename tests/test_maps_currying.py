@@ -3,6 +3,7 @@ import operator
 from functools import partial
 
 import pytest
+import sympy
 
 from kingdon import Algebra, Bivector, MultiVector, Vector
 from kingdon.operator_dict import AlgebraError
@@ -59,6 +60,25 @@ BINDINGS = {
     'type then value': lambda f, x, y, z: f(Vector)(x)(y, z),
     'value then type': lambda f, x, y, z: f(x)(Vector, Bivector)(y, z),
 }
+
+
+@pytest.mark.parametrize('symbolcls', [None, sympy.Symbol])
+def test_curried_set_preserves_the_destination(alg, symbolcls):
+    @alg.add_operator(symbolic=True, codegen_symbolcls=symbolcls)
+    def put(x, dst, y):
+        dst.set(x * y)
+
+    x, y = sample(alg.multivector), sample(alg.multivector)
+    expected = x * y
+    for run in (lambda dst: put(x)(dst, y), lambda dst: put(None, None, y)(x, dst),
+                lambda dst: put(x)(None, y)(dst)):
+        dst = sample(alg.multivector)
+        assert run(dst) is None
+        assert same(dst, expected)
+
+    dst = sample(alg.multivector)
+    with pytest.raises(TypeError, match='Cannot curry the destination'):
+        put(None, dst)(x, y)
 
 
 def test_every_order_of_binding_agrees_with_the_full_call():
