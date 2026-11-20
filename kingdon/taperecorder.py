@@ -3,19 +3,41 @@ from typing import TYPE_CHECKING
 from dataclasses import dataclass, field
 from functools import cached_property, partialmethod
 import re
-from kingdon.multivector import AlgebraOperators, Scalar, MultiVector, MultiVectorType
+from kingdon.multivector import Scalar, MultiVector, MultiVectorType
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
 
 @dataclass(init=False)
-class TapeRecorder(AlgebraOperators):
-    #TODO: Create common baseclass for TapeRecorder and Multivector?
+class TapeRecorder:
     algebra: "Algebra"
     expr: str
     _keys: tuple = field(default_factory=tuple)
     mvtype: MultiVectorType = None  # Defaults to algebra.mvtype, see __new__.
     _shape: tuple = ()
+
+    neg = __neg__ = MultiVector.neg
+    gp = __mul__ = MultiVector.gp
+    __rmul__ = MultiVector.__rmul__
+    sw = __rshift__ = MultiVector.sw
+    __rrshift__ = MultiVector.__rrshift__
+    proj = __matmul__ = MultiVector.proj
+    __rmatmul__ = MultiVector.__rmatmul__
+    cp = MultiVector.cp
+    acp = MultiVector.acp
+    ip = __or__ = MultiVector.ip
+    __ror__ = MultiVector.__ror__
+    op = __xor__ = __rxor__ = MultiVector.op
+    lc = MultiVector.lc
+    rc = MultiVector.rc
+    sp = MultiVector.sp
+    rp = __and__ = MultiVector.rp
+    __rand__ = MultiVector.__rand__
+    add = __add__ = __radd__ = MultiVector.add
+    sub = __sub__ = MultiVector.sub
+    __rsub__ = MultiVector.__rsub__
+    div = __truediv__ = MultiVector.div
+    __rtruediv__ = MultiVector.__rtruediv__
 
     def __new__(cls, algebra, expr, keys, mvtype=None, shape=()):
         obj = object.__new__(cls)
