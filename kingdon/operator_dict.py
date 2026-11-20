@@ -35,7 +35,7 @@ import numpy as np
 
 import kingdon.operators as ops
 from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, open_output_index, resolve_layout, symbolic_pass
-from kingdon.multivector import AlgebraOperators, MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
+from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
@@ -343,7 +343,7 @@ class CurryingCache:
 
 
 @dataclass(eq=False)
-class Map(AlgebraOperators):
+class Map:
     """
     A function from multivectors to a multivector that an algebra can
     generate code for. It is an operator with the declared type of each
@@ -360,6 +360,29 @@ class Map(AlgebraOperators):
     _arguments: tuple = None
     accepts_maps: bool = field(default=True, repr=False)
     algebra: Algebra = field(init=False, repr=False)
+
+    neg = __neg__ = MultiVector.neg
+    gp = __mul__ = MultiVector.gp
+    __rmul__ = MultiVector.__rmul__
+    sw = __rshift__ = MultiVector.sw
+    __rrshift__ = MultiVector.__rrshift__
+    proj = __matmul__ = MultiVector.proj
+    __rmatmul__ = MultiVector.__rmatmul__
+    cp = MultiVector.cp
+    acp = MultiVector.acp
+    ip = __or__ = MultiVector.ip
+    __ror__ = MultiVector.__ror__
+    op = __xor__ = __rxor__ = MultiVector.op
+    lc = MultiVector.lc
+    rc = MultiVector.rc
+    sp = MultiVector.sp
+    rp = __and__ = MultiVector.rp
+    __rand__ = MultiVector.__rand__
+    add = __add__ = __radd__ = MultiVector.add
+    sub = __sub__ = MultiVector.sub
+    __rsub__ = MultiVector.__rsub__
+    div = __truediv__ = MultiVector.div
+    __rtruediv__ = MultiVector.__rtruediv__
 
     def __post_init__(self):
         self.algebra = self.operator.algebra

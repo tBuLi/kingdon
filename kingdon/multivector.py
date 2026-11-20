@@ -88,120 +88,8 @@ def to_shape_tuple(func):
     return wrapper
 
 
-class AlgebraOperators:
-    """ Algebra operations shared by multivectors, maps and tape recorders. """
-    def neg(self):
-        """ Negation: :code:`-x`. """
-        return self.algebra.neg(self)
-
-    __neg__ = neg
-
-    def gp(self, other):
-        return self.algebra.gp(self, other)
-
-    __mul__ = gp
-
-    def __rmul__(self, other):
-        return self.algebra.gp(other, self)
-
-    def sw(self, other):
-        r"""
-        Apply the normalized versor (k-reflection) :code:`x := self` to the :math:`\ell`-blade:code:`y := other` under conjugation:
-        :math:`x[y] = (-1)^{k \ell} x y x^{-1}`.
-        If :code:`y` is a multivector instead of a blade, the formula is applied to each pure
-        grade component of :code:`y` separately to ensure a consistent result.
-        **Important**: note that :code:`x` is assumed to be normalized such that :math:`x \widetilde{x} = 1`
-        (i.e. :code:`x.normsq() == 1`). Moreover, grade preservation is enforced by the code.
-        Expect unexpected results if this operator is used with non-versors.
-        """
-        return self.algebra.sw(self, other)
-
-    __rshift__ = sw
-
-    def __rrshift__(self, other):
-        return self.algebra.sw(other, self)
-
-    def proj(self, other):
-        """
-        Project :code:`x := self` onto :code:`y := other`: :code:`x @ y = (x | y) * ~y`.
-        For correct behavior, :code:`x` and :code:`y` should be normalized (k-reflections).
-        """
-        return self.algebra.proj(self, other)
-
-    __matmul__ = proj
-
-    def __rmatmul__(self, other):
-        return self.algebra.proj(other, self)
-
-    def cp(self, other):
-        """
-        Calculate the commutator product of :code:`x := self` and :code:`y := other`:
-        :code:`x.cp(y) = 0.5*(x*y-y*x)`.
-        """
-        return self.algebra.cp(self, other)
-
-    def acp(self, other):
-        """
-        Calculate the anti-commutator product of :code:`x := self` and :code:`y := other`:
-        :code:`x.cp(y) = 0.5*(x*y+y*x)`.
-        """
-        return self.algebra.acp(self, other)
-
-    def ip(self, other):
-        return self.algebra.ip(self, other)
-
-    __or__ = ip
-
-    def __ror__(self, other):
-        return self.algebra.ip(other, self)
-
-    def op(self, other):
-        return self.algebra.op(self, other)
-
-    __xor__ = __rxor__ = op
-
-    def lc(self, other):
-        return self.algebra.lc(self, other)
-
-    def rc(self, other):
-        return self.algebra.rc(self, other)
-
-    def sp(self, other):
-        r""" Scalar product: :math:`\langle x \cdot y \rangle`. """
-        return self.algebra.sp(self, other)
-
-    def rp(self, other):
-        return self.algebra.rp(self, other)
-
-    __and__ = rp
-
-    def __rand__(self, other):
-        return self.algebra.rp(other, self)
-
-    def add(self, other):
-        return self.algebra.add(self, other)
-
-    __radd__ = __add__ = add
-
-    def sub(self, other):
-        return self.algebra.sub(self, other)
-
-    __sub__ = sub
-
-    def __rsub__(self, other):
-        return self.algebra.sub(other, self)
-
-    def div(self, other):
-        return self.algebra.div(self, other)
-
-    __truediv__ = div
-
-    def __rtruediv__(self, other):
-        return self.algebra.div(other, self)
-
-
 @dataclass(init=False)
-class MultiVector(AlgebraOperators, metaclass=MultiVectorType):
+class MultiVector(metaclass=MultiVectorType):
     algebra: "Algebra"
     _values: list = field(default_factory=list)
     _keys: tuple[int] = field(default_factory=tuple)
@@ -503,6 +391,12 @@ class MultiVector(AlgebraOperators, metaclass=MultiVectorType):
         """ True if this mv contains Symbols, False otherwise. """
         return self._issymbolic(self.algebra, self.values())
 
+    def neg(self):
+        """ Negation: :code:`-x`. """
+        return self.algebra.neg(self)
+
+    __neg__ = neg
+
     def __invert__(self):
         """ Reversion """
         return self.algebra.reverse(self)
@@ -553,6 +447,30 @@ class MultiVector(AlgebraOperators, metaclass=MultiVectorType):
     def inv(self):
         """ Inverse of this multivector. """
         return self.algebra.inv(self)
+
+    def add(self, other):
+        """ Sum: :code:`x + y`. """
+        return self.algebra.add(self, other)
+
+    __radd__ = __add__ = add
+
+    def sub(self, other):
+        """ Difference: :code:`x - y`. """
+        return self.algebra.sub(self, other)
+
+    __sub__ = sub
+
+    def __rsub__(self, other):
+        return self.algebra.sub(other, self)
+
+    def div(self, other):
+        """ Division: :code:`x / y`, i.e. :code:`x` times the inverse of :code:`y`. """
+        return self.algebra.div(self, other)
+
+    __truediv__ = div
+
+    def __rtruediv__(self, other):
+        return self.algebra.div(other, self)
 
     def __str__(self):
         layout = self.type_layout
@@ -776,6 +694,94 @@ class MultiVector(AlgebraOperators, metaclass=MultiVectorType):
         if MVType == self.algebra.mvtype:
             return MVType.fromkeysvalues(self.algebra, keys, values, raw=self.issymbolic)  # Faster than the generic constructor because it doesn't validate the input.
         return MVType(self.algebra, keys=keys, values=values)
+
+    def gp(self, other):
+        """ Geometric product: :code:`x * y`. """
+        return self.algebra.gp(self, other)
+
+    __mul__ = gp
+
+    def __rmul__(self, other):
+        return self.algebra.gp(other, self)
+
+    def sw(self, other):
+        r"""
+        Apply the normalized versor (k-reflection) :code:`x := self` to the :math:`\ell`-blade:code:`y := other` under conjugation:
+        :math:`x[y] = (-1)^{k \ell} x y x^{-1}`.
+        If :code:`y` is a multivector instead of a blade, the formula is applied to each pure
+        grade component of :code:`y` separately to ensure a consistent result.
+        **Important**: note that :code:`x` is assumed to be normalized such that :math:`x \widetilde{x} = 1`
+        (i.e. :code:`x.normsq() == 1`). Moreover, grade preservation is enforced by the code.
+        Expect unexpected results if this operator is used with non-versors.
+        """
+        return self.algebra.sw(self, other)
+
+    __rshift__ = sw
+
+    def __rrshift__(self, other):
+        return self.algebra.sw(other, self)
+
+    def proj(self, other):
+        """
+        Project :code:`x := self` onto :code:`y := other`: :code:`x @ y = (x | y) * ~y`.
+        For correct behavior, :code:`x` and :code:`y` should be normalized (k-reflections).
+        """
+        return self.algebra.proj(self, other)
+
+    __matmul__ = proj
+
+    def __rmatmul__(self, other):
+        return self.algebra.proj(other, self)
+
+    def cp(self, other):
+        """
+        Calculate the commutator product of :code:`x := self` and :code:`y := other`:
+        :code:`x.cp(y) = 0.5*(x*y-y*x)`.
+        """
+        return self.algebra.cp(self, other)
+
+    def acp(self, other):
+        """
+        Calculate the anti-commutator product of :code:`x := self` and :code:`y := other`:
+        :code:`x.cp(y) = 0.5*(x*y+y*x)`.
+        """
+        return self.algebra.acp(self, other)
+
+    def ip(self, other):
+        """ Inner product: :code:`x | y`. """
+        return self.algebra.ip(self, other)
+
+    __or__ = ip
+
+    def __ror__(self, other):
+        return self.algebra.ip(other, self)
+
+    def op(self, other):
+        """ Outer (exterior) product: :code:`x ^ y`. """
+        return self.algebra.op(self, other)
+
+    __xor__ = __rxor__ = op
+
+    def lc(self, other):
+        r""" Left-contraction: :math:`x \rfloor y`. """
+        return self.algebra.lc(self, other)
+
+    def rc(self, other):
+        r""" Right-contraction: :math:`x \lfloor y`. """
+        return self.algebra.rc(self, other)
+
+    def sp(self, other):
+        r""" Scalar product: :math:`\langle x \cdot y \rangle`. """
+        return self.algebra.sp(self, other)
+
+    def rp(self, other):
+        """ Regressive product: :code:`x & y`. """
+        return self.algebra.rp(self, other)
+
+    __and__ = rp
+
+    def __rand__(self, other):
+        return self.algebra.rp(other, self)
 
     def __pow__(self, power, modulo=None):
         # TODO: this should also be taken care of via codegen, but for now this workaround is ok.

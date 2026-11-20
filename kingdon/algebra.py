@@ -21,7 +21,7 @@ from kingdon.operator_dict import Map, OperatorDict, UnaryOperatorDict, call_dir
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
-    AlgebraOperators, MultiVector, MultiVectorType,
+    MultiVector, MultiVectorType,
     Scalar, Vector, Bivector, Trivector, Quadvector, Pentavector, Hexavector, Heptavector, Octovector, # k-vectors
     Bireflection, # compositions
     Direction, EVector, UPoint, Point, Translation,  # PGA Types.
@@ -231,7 +231,7 @@ class Algebra:
                 cls = UnaryOperatorDict if f.metadata.get('unary') else OperatorDict
                 op_dict = cls(name=f.name, algebra=self, codegen=f.metadata['codegen'],
                               shares=f.metadata.get('shares', False), **code_generator)
-                op = Map(op_dict, accepts_maps=hasattr(AlgebraOperators, f.name))
+                op = Map(op_dict, accepts_maps=hasattr(Map, f.name))
                 self.registry[f.name] = op
                 setattr(self, f.name, op)
 
