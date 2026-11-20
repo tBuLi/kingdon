@@ -316,8 +316,16 @@ def test_negative_or_fractional_power_raises_value_error(f):
             f ** n
 
 
-def test_unary_operations_raise_on_a_map(alg, f):
-    for unary in (operator.neg, operator.invert, abs, alg.neg, alg.reverse, alg.square, alg.inv):
+def test_pointwise_negation(alg, h, a, b):
+    for f, args in ((h(Vector, Vector), (a, b)), (h(a, Vector), (b,))):
+        for negated in (-f, alg.neg(f)):
+            assert negated.arguments == f.arguments
+            assert same(negated(*args), -f(*args))
+    assert same((alg.neg ** 2)(a), a)
+
+
+def test_other_unary_operations_raise_on_a_map(alg, f):
+    for unary in (operator.invert, abs, alg.reverse, alg.square, alg.inv):
         with pytest.raises(TypeError):
             unary(f)
     assert not any(hasattr(f, name) for name in ('neg', 'reverse', 'square', 'inv', 'dual', 'exp', 'map', 'filter'))
@@ -351,7 +359,9 @@ def product7(alg7):
 
 def test_large_unary_builtin_given_a_map_fails_loudly(alg7, product7):
     m = product7(sample(alg7.vector))
-    for name in ('reverse', 'neg', 'involute', 'conjugate', 'square', 'inv', 'normsq', 'polarity', 'unpolarity', 'hodge', 'unhodge'):
+    a = sample(alg7.vector)
+    assert same((-m)(a), -m(a))
+    for name in ('reverse', 'involute', 'conjugate', 'square', 'inv', 'normsq', 'polarity', 'unpolarity', 'hodge', 'unhodge'):
         with fails_loudly():
             getattr(alg7, name)(m)
 
