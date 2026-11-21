@@ -480,6 +480,15 @@ class Map:
         coefficients = _curried_coefficients(self, factors)
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
+        batch = _batch_shape(self)
+        if batch and getattr(zero, 'shape', ())[-len(batch):] != batch:
+            # An empty slice can take any batch shape, even when all its argument's
+            # coefficients were discarded. Its sum does not read their values.
+            template = zero if getattr(zero, 'shape', ()) else next(
+                (c for mv in _curried_values(self).values() for c in mv.values() if getattr(c, 'shape', ())),
+                np.empty(0, dtype=int),
+            )
+            zero = zero + template[:0].reshape((0, *batch)).sum(axis=0)
         mvtype, out = factors.code.mvtype, {key: i for i, key in enumerate(factors.code.keys_out)}
 
         def axis(position, lengths):
