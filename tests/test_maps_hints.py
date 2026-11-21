@@ -14,6 +14,23 @@ if TYPE_CHECKING:
 Pair = MultiVector[2]
 
 
+@pytest.mark.parametrize('symbolic', [True, False], ids=['symbolic', 'recorded'])
+def test_dynamic_hint_selects_the_last_vector_at_each_stack_length(symbolic):
+    alg = Algebra(2)
+
+    @alg.add_operator(symbolic=symbolic)
+    def last_plus(offset, xs: MultiVector[None]):
+        return offset + list(xs)[-1]
+
+    offset = sample(alg.vector)
+    curried = last_plus(offset)
+    for xs in (sample(alg.vector, 2), sample(alg.vector, 3, 4)):
+        expected = offset + xs[-1]
+        assert same(last_plus(offset, xs), expected)
+        assert same(curried(xs), expected)
+        assert same(last_plus(None, xs)(offset), expected)
+
+
 def test_string_hint_becomes_the_type_it_names_in_the_module_of_the_function():
     alg = Algebra(2)
     x, y = sample(alg.multivector), sample(alg.multivector)

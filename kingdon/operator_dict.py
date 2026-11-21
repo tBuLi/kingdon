@@ -110,6 +110,12 @@ def _codegen_options(operator: OperatorDict) -> dict:
     return dict(lambdifier=operator.lambdifier, lambdifier_kwargs=operator.lambdifier_kwargs, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
 
 
+def _unrolled_shape(hint, shape):
+    if not isinstance(hint, Shape):
+        return ()
+    return (shape[0],) if hint == (None,) else tuple(hint)
+
+
 def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]]], shapes_in: tuple[tuple[int]], symbolcls) -> tuple[MultiVector]:
     """
     A multivector of symbols for each argument of an operator, on which
@@ -118,15 +124,14 @@ def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]
     algebra = operator.algebra
 
     def symbolic_mv(name, hint, mvtype, keys, shape):
-        depth = (hint[0] if len(hint) == 1 else tuple(hint)) if isinstance(hint, Shape) else 0  # Must come from the type-hint.
-        if depth is None: depth = shape[0]  # If the type hint was MultiVector[None] than the depth should be taken from the input
+        lengths = _unrolled_shape(hint, shape)
         # During codegen we need to ignore full_layout
-        if not depth:
+        if not lengths:
             return mvtype.fromname(algebra, name, keys, symbolcls=symbolcls, full_layout=False)
-        if isinstance(depth, tuple):  # One axis per length, as a kernel has.
+        if len(lengths) > 1 or lengths[0] == 0:  # One axis per length, as a kernel has.
             symbols = lambda name, lengths: [symbols(f'{name}_{k}', lengths[1:]) for k in range(lengths[0])] if lengths else symbolcls(name)
-            return mvtype.fromkeysvalues(algebra, keys, [symbols(f'{name}{key}', depth) for key in keys], raw=True)
-        return stack([mvtype.fromname(algebra, f'{name}_{k}', keys, symbolcls=symbolcls, full_layout=False) for k in range(depth)])
+            return mvtype.fromkeysvalues(algebra, keys, [symbols(f'{name}{key}', lengths) for key in keys], raw=True)
+        return stack([mvtype.fromname(algebra, f'{name}_{k}', keys, symbolcls=symbolcls, full_layout=False) for k in range(lengths[0])])
 
     return tuple(symbolic_mv(name, hint, mvtype, keys, shape) for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in))
 
@@ -151,9 +156,7 @@ def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     """
     tapes = []
     for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in):
-        depth = (hint[0] if len(hint) == 1 else tuple(hint)) if isinstance(hint, Shape) else 0  # Must come from the type-hint.
-        if depth is None: depth = shape[1]  # If the type hint was MultiVector[None] than the depth should be taken from the input
-        tapes.append(TapeRecorder.fromname(operator.algebra, name, keys, mvtype=mvtype, shape=(depth,) if depth else ()))
+        tapes.append(TapeRecorder.fromname(operator.algebra, name, keys, mvtype=mvtype, shape=_unrolled_shape(hint, shape)))
     return do_compile(operator.codegen, *tapes, name=operator.name, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
 
 
@@ -226,7 +229,7 @@ class OperatorDict(Mapping):
         return _code_for(self, tuple(map(_type_and_keys, mvs)), [mv.shape for mv in mvs])
 
     def __contains__(self, mvs: tuple[MultiVector]):
-        return tuple(map(_type_and_keys, mvs)) in self.operator_dict
+        return self._cache_key(tuple(map(_type_and_keys, mvs)), [mv.shape for mv in mvs]) in self.operator_dict
 
     def __iter__(self):
         return iter(self.operator_dict)
@@ -242,7 +245,18 @@ class OperatorDict(Mapping):
             if self.algebra != mv.algebra:
                 raise AlgebraError("Cannot multiply elements of different algebra's.")
         types_in = tuple([(type(mv), mv.keys()) for mv in mvs])
-        return (self.operator_dict.get(types_in) or _code_for(self, types_in, [mv.shape for mv in mvs]))(*mvs)
+        if not self._dynamic_positions and (code := self.operator_dict.get(types_in)) is not None:
+            return code(*mvs)
+        return _code_for(self, types_in, [mv.shape for mv in mvs])(*mvs)
+
+    @cached_property
+    def _dynamic_positions(self):
+        return tuple(i for i, hint in enumerate(self._hints.values()) if isinstance(hint, Shape) and hint == (None,))
+
+    def _cache_key(self, types, shapes):
+        if not self._dynamic_positions:
+            return types
+        return types, tuple(shapes[i][0] for i in self._dynamic_positions)
 
     @cached_property
     def _hints(self) -> dict:
@@ -285,7 +299,7 @@ def _code_for(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression
                         return code._replace(mvtype=mvtype)
         return operator.code_generator(operator, types_in, shapes_in)
 
-    return _cached(operator.operator_dict, types_in, generate)
+    return _cached(operator.operator_dict, operator._cache_key(types_in, shapes_in), generate)
 
 
 def _factors_when_curried(operator: OperatorDict) -> bool:
@@ -420,7 +434,11 @@ class Map:
         arguments. That of a curried Map holds what it needs of the
         curried arguments, so it has an OperatorDict of its own.
         """
-        return replace(self.operator, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in)) if _curried_values(self) else self.operator
+        if not _curried_values(self):
+            return self.operator
+        codes = replace(self.operator, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in))
+        codes._hints = {name: hint for (name, hint), arg in zip(self.operator._hints.items(), self.arguments) if isinstance(arg, MultiVectorType)}
+        return codes
 
     def __getitem__(self, mvs) -> CompiledExpression:
         return self.codes[mvs]
@@ -538,7 +556,8 @@ def _currying_cache_for(f: Map, types_in, shapes_in) -> CurryingCache:
     and keys of its open arguments and those of its curried ones.
     """
     types = _with_curried(f, types_in, _type_and_keys)
-    return _cached(f.operator._currying_caches, types, lambda: CurryingCache(f.operator, types, _with_curried(f, shapes_in, lambda mv: mv.shape)))
+    shapes = _with_curried(f, shapes_in, lambda mv: mv.shape)
+    return _cached(f.operator._currying_caches, f.operator._cache_key(types, shapes), lambda: CurryingCache(f.operator, types, shapes))
 
 
 def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
@@ -640,7 +659,7 @@ def _record_on_tape(f: Map, args) -> TapeRecorder:
     for arg in args:
         if isinstance(arg, MultiVector):
             algebra.numspace[constant := f'constant{len(algebra.numspace)}'] = arg.values()
-            arg = TapeRecorder(algebra, constant, arg.keys(), type(arg))
+            arg = TapeRecorder(algebra, constant, arg.keys(), type(arg), shape=arg.shape)
         tapes.append(arg if isinstance(arg, TapeRecorder) else TapeRecorder(algebra, f'({arg},)', (0,), Scalar))
     code = _code_for(f.codes, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
     name = code.func.__name__
@@ -708,7 +727,7 @@ def _code_for_declared_types(f: Map) -> CompiledExpression:
     types_in, shapes_in = _declared_types_and_keys(f), ((),) * f.arity
     if _factors_when_curried(f.operator) and _curried_values(f):
         return _currying_cache_for(f, types_in, shapes_in).factor(tuple(_curried_values(f))).code
-    return _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: ()))
+    return _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: mv.shape))
 
 
 def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
