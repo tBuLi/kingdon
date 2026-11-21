@@ -104,9 +104,10 @@ class TapeRecorder:
             raise IndexError(f'Index {item} out of range for a multivector with shape={self.shape}')
         return self.__class__(
             algebra=self.algebra,
-            expr=f"[{self.expr}[idx][{item}] for idx in {self.keys()}]",
+            expr=f"[coefficient[{item}] for coefficient in {self.expr}]",
             keys=self.keys(),
             mvtype=self.mvtype,
+            shape=self.shape[1:],
         )
 
     def grade(self, *grades):
