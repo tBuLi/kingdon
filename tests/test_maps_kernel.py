@@ -130,6 +130,41 @@ def test_kernel_of_a_curried_batch_keeps_its_batch(alg, f):
     assert same(k[1, 2], g(blades[1], blades[2]))
 
 
+def test_kernel_keeps_the_batch_of_an_unused_argument(alg):
+    @alg.add_operator(symbolic=True)
+    def vector_part(x: Bivector[4], y: Vector):
+        return (x + y).grade(1)
+
+    with pytest.raises(TypeError, match='not multilinear'):
+        vector_part.kernel
+    bound = vector_part(alg.bivector(np.full((1, 4, 3, 5), np.nan)))
+    k = bound.kernel
+    # The bound input has one bivector blade and four entries per Bivector[4], leaving a (3, 5) batch.
+    # k.shape starts with 2 because the open vector input has basis (e1, e2).
+    assert k.shape == (2, 3, 5)
+    # In k.values(), rows are output coefficients (e1, e2) and columns are inputs (e1, e2).
+    # The vector part sends e1 to e1 and e2 to e2, giving the 2-by-2 identity.
+    expected = np.broadcast_to(np.eye(2)[:, :, None, None], (2, 2, 3, 5))
+    np.testing.assert_array_equal(k.values(), expected)
+
+
+def test_kernel_broadcasts_surviving_coefficients_to_the_whole_batch(alg):
+    @alg.add_operator(symbolic=True)
+    def scaled(x, s, y):
+        return s * y
+
+    rng = np.random.default_rng(17)
+    x = alg.vector(rng.normal(size=(2, 5, 1)))
+    scale = rng.normal(size=(1, 3))
+    k = scaled(x, alg.scalar(e=scale), Vector).kernel
+    # The leading 2 counts the open input blades (e1, e2). The batches (5, 1) and (1, 3) broadcast to (5, 3).
+    assert k.shape == (2, 5, 3)
+    # k.values() adds a row for each output blade (e1, e2). Its two columns are the
+    # coefficients of scaled e1 and scaled e2, giving a scaled 2-by-2 identity.
+    expected = np.eye(2)[:, :, None, None] * scale
+    np.testing.assert_array_equal(k.values(), np.broadcast_to(expected, (2, 2, 5, 3)))
+
+
 def test_kernel_of_a_zero_map_has_the_shape_of_its_inputs():
     R4 = Algebra(4)
     k = R4.sp(Vector, Bivector).kernel
