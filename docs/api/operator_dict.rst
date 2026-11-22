@@ -1,36 +1,17 @@
-kingdon.operator_dict
-=====================
+Maps
+====
 
-.. automodule:: kingdon.operator_dict
+Algebra operations and functions decorated with :meth:`~kingdon.algebra.Algebra.add_operator`
+are Maps. Call a Map with multivectors to evaluate it, with types to specialize it,
+or with a mixture of values and open arguments to curry it. See :doc:`../maps`
+for examples of binding and composing Maps, and :doc:`../workings` for the
+implementation of code generation.
 
 .. currentmodule:: kingdon.operator_dict
 
-Operator dicts
---------------
-
 .. autosummary::
    :toctree: generated/
    :nosignatures:
 
-   OperatorDict
-   UnaryOperatorDict
    Map
-
-Operations
-----------
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
-   call_directly
-   resolve_and_expand
-
-Errors
-------
-
-.. autosummary::
-   :toctree: generated/
-   :nosignatures:
-
    AlgebraError

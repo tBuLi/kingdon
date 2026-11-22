@@ -180,7 +180,7 @@ Unreleased
 * A specialization and a type hint describe the arguments of a Map and do not check them.
 * You can make a Map from a kernel, for example ``alg.bivector(K)(Vector, Vector)``. This gives maps that GA operations cannot easily express. A multivector called with multivectors contracts them with its axes, so ``K(a, b) == K(Vector, Vector)(a, b)``.
 * ``f.outermorphism`` extends a linear Map from vectors to vectors to all grades, for example ``(R >> Vector).outermorphism(B) == R >> B``. A call of ``f`` itself does not extend.
-* ``add_operator(shares=True)`` makes an operator whose Map operands share their open arguments, as ``add`` and ``sub`` do.
+* The sum and difference of two Maps apply both operands to the same open arguments.
 * Operators with ``symbolic=False``, and the built-in operators of a large algebra, are Maps too. They remember a given argument until the call and calculate nothing in advance. Thus ``alg.sw(None, y)`` also works in a large algebra.
 
 **Changes**

@@ -114,18 +114,30 @@ Map internals
 -------------
 
 Every operator is a :class:`~kingdon.operator_dict.Map`, see :doc:`maps`.
-A Map has an operator dict, :class:`~kingdon.operator_dict.OperatorDict`.
+A root Map and its specializations share a cache of map identities for specialization, composition and outermorphism.
+The compiled code and symbolic factors belong to its operator dict, :class:`~kingdon.operator_dict.OperatorDict`.
 A Map also has one entry for each argument of the Python function that defines the Map: the declared type of an open argument, or the value of a curried argument.
 
-The operator dict holds the Python function that defines the Map.
-The operator dict also keeps the generated code for each set of input types and keys.
-A Map and its specializations share one operator dict, and thus share the generated code.
+The operator dict holds the defining Python function and keeps the generated code for each set of input types and keys.
 The code generator of the operator dict, :code:`code_generator`, makes the code.
 There are three code generators:
 
 - :func:`~kingdon.operator_dict.compile_symbolic` compiles a symbolic pass. This is the default code generator.
 - :func:`~kingdon.operator_dict.compile_recorded` compiles a record of the operators that the defining Python function calls.
 - :func:`~kingdon.operator_dict.call_directly` is for a large algebra. This code generator calls the defining Python function on the multivectors, and compiles nothing.
+
+.. currentmodule:: kingdon.operator_dict
+
+.. autosummary::
+   :toctree: api/generated/
+   :nosignatures:
+
+   OperatorDict
+   UnaryOperatorDict
+   compile_symbolic
+   compile_recorded
+   call_directly
+   resolve_and_expand
 
 Two design decisions are not clear from the code.
 
@@ -168,7 +180,7 @@ Thus, :code:`f * g` is :code:`(a, b) -> f(a) * g(b)`.
 The exception is :code:`add` and :code:`sub` of two Maps.
 In a sum or a difference, the two Maps share their open arguments.
 Thus, :code:`f + g` is :code:`(a) -> f(a) + g(a)`.
-An operator declares this behaviour with :code:`shares`, in the field of the operator on the algebra or as a parameter of :code:`add_operator`.
+Only the built-in addition and subtraction Maps bind their operands this way.
 
 This asymmetry keeps multilinear maps multilinear:
 

@@ -10,6 +10,7 @@ API Reference
 
    algebra
    multivector
+   operator_dict
 
 .. toctree::
    :caption: Operations
@@ -37,6 +38,5 @@ API Reference
    :maxdepth: 1
 
    codegen
-   operator_dict
    polynomial
    taperecorder

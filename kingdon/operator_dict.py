@@ -195,7 +195,6 @@ class OperatorDict(Mapping):
         types and keys of the inputs, and for their shapes:
         :func:`compile_symbolic`, :func:`compile_recorded` or
         :func:`call_directly`.
-    :param shares: Whether two Map operands of this operator share their open arguments, as the terms of a sum do.
     """
     name: str
     codegen: Callable
@@ -207,9 +206,7 @@ class OperatorDict(Mapping):
     wrapper: Callable = field(default=None, repr=False)
     values_asarray: Callable = field(default=None, repr=False)
     code_generator: Callable = field(default=compile_symbolic, repr=False)
-    shares: bool = field(default=False, repr=False)
     _currying_caches: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The :class:`CurryingCache` for each set of types and keys.
-    _maps: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The specializations of this operator and the Maps of what was made from it, so each is made once.
 
     def __post_init__(self):
          # If the user forces a different codegen settings for this operator then give them what they want.
@@ -373,6 +370,8 @@ class Map:
     operator: OperatorDict
     _arguments: tuple = None
     accepts_maps: bool = field(default=True, repr=False)
+    # replace() passes the root's map cache to every specialized or curried view.
+    _maps: dict = field(default_factory=dict, repr=False)
     algebra: Algebra = field(init=False, repr=False)
 
     neg = __neg__ = MultiVector.neg
@@ -527,7 +526,7 @@ class Map:
             blades = (ops.gp(ops.scalar(algebra, coefficient), image(algebra.bin2canon[key])) for key, coefficient in mvs[position].items())
             return reduce(ops.add, blades, ops.dict_to_multivector({}, algebra))
 
-        root = _cached(operator._maps, ('outermorphism', position), lambda: _map_of_function(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator._hints.values(), **_codegen_options(operator)))
+        root = _cached(self._maps, ('outermorphism', position), lambda: _map_of_function(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator._hints.values(), **_codegen_options(operator)))
         return _with_arguments(root, tuple(algebra.mvtype if a is Vector else a for a in self.arguments))
 
 
@@ -649,7 +648,9 @@ def _with_arguments(f: Map, arguments: tuple) -> Map:
     if all(new is old for new, old in zip(arguments, f.arguments)):
         return f
     if all(isinstance(a, MultiVectorType) for a in arguments):
-        return _cached(f.operator._maps, arguments, lambda: replace(f, _arguments=arguments))
+        if f._arguments is None:
+            f._maps[f.arguments] = f
+        return _cached(f._maps, arguments, lambda: replace(f, _arguments=arguments))
     new = replace(f, _arguments=arguments)
     _batch_shape(new)  # Curried arguments that do not broadcast raise here.
     return new
@@ -682,9 +683,8 @@ def _compose(f: Map, args) -> Map:
     :code:`f` on the outputs of the Maps in :code:`args`, as the Map of
     a new function, which generates code for the whole composition at
     once. Its arguments are those of the Map operands, in order, in
-    place of the argument they are given for. The exception is an
-    operator that :attr:`~OperatorDict.shares`, in which the second Map
-    operand takes the open arguments of the first.
+    place of the argument they are given for. In a sum or
+    difference the second Map operand takes the open arguments of the first.
     """
     operator = f.operator
     if not f.accepts_maps:
@@ -708,7 +708,7 @@ def _compose(f: Map, args) -> Map:
                 hints.append(hint)
                 arguments.append(a)
             indices.append(i)
-        if operator.shares and shared is None:
+        if shared is None and (operator is f.algebra.add.operator or operator is f.algebra.sub.operator):
             shared = [i for i in indices if isinstance(arguments[i], MultiVectorType)]
         plan.append((arg.operator, tuple(indices)))
 
@@ -719,7 +719,7 @@ def _compose(f: Map, args) -> Map:
     template = lambda: _print_template(operator).format(*(next(placeholders(indices)) if operand is None else _print_template(operand).format(*placeholders(indices)) for operand, indices in plan))
     # An OperatorDict is not hashable, and the plan keeps the operands alive.
     key = 'composition', *((id(operand), indices) for operand, indices in plan)
-    return _with_arguments(_cached(operator._maps, key, lambda: _map_of_function(f.algebra, template(), composition, hints, **_codegen_options(operator))), tuple(arguments))
+    return _with_arguments(_cached(f._maps, key, lambda: _map_of_function(f.algebra, template(), composition, hints, **_codegen_options(operator))), tuple(arguments))
 
 
 def _declared_types_and_keys(f: Map) -> tuple:

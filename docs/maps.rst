@@ -190,7 +190,7 @@ A multivector operand is curried, so :code:`R >> f` is the Map :code:`(a, b, c) 
 A sum or difference of two Maps is different, because the two Maps share their open arguments.
 Thus :code:`double + rotate` has one open argument, with the declared type of the first Map.
 The two Maps must have the same arity, or the sum raises a :class:`TypeError`.
-An operator of your own shares the open arguments of its Map operands if you make it with :code:`add_operator(shares=True)`.
+A decorated operator takes each Map operand’s open arguments in sequence, even when its function adds the outputs.
 
 The *power* :code:`f ** n` applies a Map to its own output :code:`n` times.
 Thus :code:`(f ** 2)(x)` is :code:`f(f(x))`, and :code:`f ** 0` is the identity.

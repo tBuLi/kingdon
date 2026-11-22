@@ -103,8 +103,8 @@ class Algebra:
     op: Map = operation_field(metadata={'codegen': ops.op,})  # exterior product
     rp: Map = operation_field(metadata={'codegen': ops.rp,})  # regressive product
     proj: Map = operation_field(metadata={'codegen': ops.proj})  # projection
-    add: Map = operation_field(metadata={'codegen': ops.add, 'shares': True})  # add
-    sub: Map = operation_field(metadata={'codegen': ops.sub, 'shares': True})  # sub
+    add: Map = operation_field(metadata={'codegen': ops.add})  # add
+    sub: Map = operation_field(metadata={'codegen': ops.sub})  # sub
     div: Map = operation_field(metadata={'codegen': ops.div})  # division
     # Unary operators
     inv: Map = operation_field(metadata={'codegen': ops.inv, 'unary': True})  # inverse
@@ -229,8 +229,7 @@ class Algebra:
         for f in fields(self):
             if 'codegen' in f.metadata:
                 cls = UnaryOperatorDict if f.metadata.get('unary') else OperatorDict
-                op_dict = cls(name=f.name, algebra=self, codegen=f.metadata['codegen'],
-                              shares=f.metadata.get('shares', False), **code_generator)
+                op_dict = cls(name=f.name, algebra=self, codegen=f.metadata['codegen'], **code_generator)
                 op = Map(op_dict, accepts_maps=hasattr(Map, f.name))
                 self.registry[f.name] = op
                 setattr(self, f.name, op)
@@ -388,7 +387,7 @@ class Algebra:
         warnings.warn("Use @alg.add_operator instead of @alg.register", FutureWarning)
         return self.add_operator(expr, name=name, symbolic=symbolic)
 
-    def add_operator(self, expr=None, /, *, name=None, symbolic=False, shares=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+    def add_operator(self, expr=None, /, *, name=None, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
         """
         Add a new operator to the algebra, compiled to optimize its execution times.
         The function must accept multivectors as input arguments and is assumed to either
@@ -429,9 +428,6 @@ class Algebra:
             By default, this is the `expr.__name__`.
         :param symbolic: (optional) If true, the expression is symbolically optimized.
             By default this is False, given the cost of optimizing large expressions.
-        :param shares: (optional) If true, two Maps given to this
-            operator share their open arguments, as they do in a sum:
-            :code:`(f + g)(a) == f(a) + g(a)`.
         :param codegen_symbolcls: (optional) The class to use for symbolic multivectors.
             By default the codegen_symbolcls from Algebra is used.
         :param lambdifier: (optional) The function that turns the symbolic expressions into a python function.
@@ -453,12 +449,12 @@ class Algebra:
             if not symbolic:
                 if self.large:
                     raise TypeError('A large algebra has no compiled operators to record, use `symbolic=True`.')
-                self.registry[name] = Map(OperatorDict(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, shares=shares, code_generator=compile_recorded))
+                self.registry[name] = Map(OperatorDict(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
             else:
                 self.registry[name] = Map(OperatorDict(
                     name, codegen=expr, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
-                    lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs, shares=shares))
+                    lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs))
             return self.registry[name]
 
         # See if we are being called as @add_operator or @add_operator()
