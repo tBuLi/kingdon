@@ -133,7 +133,7 @@ def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]
             return mvtype.fromkeysvalues(algebra, keys, [symbols(f'{name}{key}', lengths) for key in keys], raw=True)
         return stack([mvtype.fromname(algebra, f'{name}_{k}', keys, symbolcls=symbolcls, full_layout=False) for k in range(lengths[0])])
 
-    return tuple(symbolic_mv(name, hint, mvtype, keys, shape) for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in))
+    return tuple(symbolic_mv(name, hint, mvtype, keys, shape) for (name, hint), (mvtype, keys), shape in zip(operator.codegen_input_types.items(), types_in, shapes_in))
 
 
 def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
@@ -155,7 +155,7 @@ def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     optimized across those operators.
     """
     tapes = []
-    for (name, hint), (mvtype, keys), shape in zip(operator._hints.items(), types_in, shapes_in):
+    for (name, hint), (mvtype, keys), shape in zip(operator.codegen_input_types.items(), types_in, shapes_in):
         tapes.append(TapeRecorder.fromname(operator.algebra, name, keys, mvtype=mvtype, shape=_unrolled_shape(hint, shape)))
     return do_compile(operator.codegen, *tapes, name=operator.name, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
 
@@ -249,7 +249,7 @@ class OperatorDict(Mapping):
     @cached_property
     def _dynamic_positions(self):
         """Locate arguments whose first axis determines how many entries the symbolic pass unrolls."""
-        return tuple(i for i, hint in enumerate(self._hints.values()) if isinstance(hint, Shape) and hint == (None,))
+        return tuple(i for i, hint in enumerate(self.codegen_input_types.values()) if isinstance(hint, Shape) and hint == (None,))
 
     def _cache_key(self, types, shapes):
         """Key generated work by blade layout and the lengths of dynamically unrolled axes."""
@@ -258,7 +258,7 @@ class OperatorDict(Mapping):
         return types, tuple(shapes[i][0] for i in self._dynamic_positions)
 
     @cached_property
-    def _hints(self) -> dict:
+    def codegen_input_types(self) -> dict:
         """
         The type hint of each argument of :code:`codegen` by its name,
         which is the multivector type of the algebra for an argument
@@ -287,7 +287,7 @@ def _code_for(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression
     """
     def generate():
         alg = operator.algebra
-        if operator.code_generator is compile_symbolic and alg._type_shape_siblings and not any(isinstance(h, Shape) for h in operator._hints.values()):
+        if operator.code_generator is compile_symbolic and alg._type_shape_siblings and not any(isinstance(h, Shape) for h in operator.codegen_input_types.values()):
             plain = tuple((next((c for c in alg._type_shape_siblings.get(cls, ()) if not c._type_shape), cls), keys) for cls, keys in types_in)
             if plain != types_in:
                 code = _code_for(operator, plain, shapes_in)
@@ -404,7 +404,7 @@ class Map:
 
     @property
     def codegen_input_types(self):
-        return self.operator._hints
+        return self.operator.codegen_input_types
 
     @property
     def codegen_output_type(self):
@@ -421,7 +421,7 @@ class Map:
         # Read from the hints at first use, so a hint that does not resolve raises there and not when the operator is added.
         if self._arguments is not None:
             return self._arguments
-        return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.operator._hints.values())
+        return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.operator.codegen_input_types.values())
 
     @cached_property
     def arity(self) -> int:
@@ -438,7 +438,7 @@ class Map:
         if not _curried_values(self):
             return self.operator
         codes = replace(self.operator, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in))
-        codes._hints = {name: hint for (name, hint), arg in zip(self.operator._hints.items(), self.arguments) if isinstance(arg, MultiVectorType)}
+        codes.codegen_input_types = {name: hint for (name, hint), arg in zip(self.operator.codegen_input_types.items(), self.arguments) if isinstance(arg, MultiVectorType)}
         return codes
 
     def __getitem__(self, mvs) -> CompiledExpression:
@@ -528,7 +528,7 @@ class Map:
             blades = (ops.gp(ops.scalar(algebra, coefficient), image(algebra.bin2canon[key])) for key, coefficient in mvs[position].items())
             return reduce(ops.add, blades, ops.dict_to_multivector({}, algebra))
 
-        root = _cached(self._maps, ('outermorphism', position), lambda: _map_of_function(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator._hints.values(), **_codegen_options(operator)))
+        root = _cached(self._maps, ('outermorphism', position), lambda: _map_of_function(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator.codegen_input_types.values(), **_codegen_options(operator)))
         return _with_arguments(root, tuple(algebra.mvtype if a is Vector else a for a in self.arguments))
 
 
@@ -537,7 +537,7 @@ def _print_template(operator: OperatorDict) -> str:
     How the Map of an operator prints, with a placeholder for each
     argument. A composition nests the templates of its operands in it.
     """
-    return operator.name if '{' in operator.name else f"{operator.name}({', '.join('{%d}' % i for i in range(len(operator._hints)))})"
+    return operator.name if '{' in operator.name else f"{operator.name}({', '.join('{%d}' % i for i in range(len(operator.codegen_input_types)))})"
 
 
 def _open_types(f: Map) -> tuple[type]:
@@ -693,7 +693,7 @@ def _compose(f: Map, args) -> Map:
         raise TypeError(f'{operator.name} of a Map means that operation on the Map itself, which does not exist yet.')
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a Map operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
-    for declared, hint in zip(f.arguments, operator._hints.values()):
+    for declared, hint in zip(f.arguments, operator.codegen_input_types.values()):
         arg = next(args, None) if isinstance(declared, MultiVectorType) else declared
         if not isinstance(arg, Map):
             plan.append((None, (len(arguments),)))
@@ -703,7 +703,7 @@ def _compose(f: Map, args) -> Map:
         if shared is not None and len(shared) != arg.arity:
             raise TypeError(f'{arg!r} needs {len(shared)} open arguments to share them in a sum.')
         share, indices = iter(shared or ()), []
-        for a, hint in zip(arg.arguments, arg.operator._hints.values()):
+        for a, hint in zip(arg.arguments, arg.operator.codegen_input_types.values()):
             i = next(share, None) if isinstance(a, MultiVectorType) else None
             if i is None:
                 i = len(arguments)
@@ -756,7 +756,7 @@ def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
 def _batch_shape(f: Map) -> tuple[int]:
     """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
     # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
-    axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator._hints.values()]
+    axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator.codegen_input_types.values()]
     return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in _curried_values(f).items()))
 
 
