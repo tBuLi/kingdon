@@ -709,14 +709,25 @@ def _compose(f: Map, args) -> Map:
             shared = [i for i in indices if isinstance(arguments[i], MultiVectorType)]
         plan.append((arg.operator, tuple(indices)))
 
-    def composition(*mvs):
-        return operator.codegen(*(mvs[indices[0]] if operand is None else operand.codegen(*(mvs[i] for i in indices)) for operand, indices in plan))
+    def apply(inputs, call):
+        operands = []
+        for operand, indices in plan:
+            values = [inputs[i] for i in indices]
+            operands.append(values[0] if operand is None else call(operand, values))
+        return call(operator, operands)
 
-    placeholders = lambda indices: ('{%d}' % i for i in indices)
-    template = lambda: _print_template(operator).format(*(next(placeholders(indices)) if operand is None else _print_template(operand).format(*placeholders(indices)) for operand, indices in plan))
+    def make_map():
+        placeholders = ['{%d}' % i for i in range(len(arguments))]
+        template = apply(placeholders, lambda op, args: _print_template(op).format(*args))
+
+        def composition(*mvs):
+            return apply(mvs, lambda op, args: op.codegen(*args))
+
+        return _map_of_function(f.algebra, template, composition, hints, **_codegen_options(operator))
+
     # An OperatorDict is not hashable, and the plan keeps the operands alive.
     key = 'composition', *((id(operand), indices) for operand, indices in plan)
-    return _with_arguments(_cached(f._maps, key, lambda: _map_of_function(f.algebra, template(), composition, hints, **_codegen_options(operator))), tuple(arguments))
+    return _with_arguments(_cached(f._maps, key, make_map), tuple(arguments))
 
 
 def _declared_types_and_keys(f: Map) -> tuple:
