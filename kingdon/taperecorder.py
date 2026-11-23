@@ -52,6 +52,16 @@ class TapeRecorder:
     def fromname(cls, algebra, name, keys, mvtype=None, shape=()):
         return cls(algebra, name, keys, mvtype, shape=shape)
 
+    @classmethod
+    def from_constant(cls, algebra, value):
+        if not isinstance(value, MultiVector):
+            value = Scalar.fromkeysvalues(algebra, (0,), (value,), raw=True)
+        name = f'constant{len(algebra.numspace)}'
+        while name in algebra.numspace:
+            name += '_'
+        algebra.numspace[name] = value.values()
+        return cls(algebra, name, value.keys(), type(value), shape=value.shape)
+
     def keys(self):
         return self._keys
 
