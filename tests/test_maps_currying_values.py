@@ -67,6 +67,16 @@ def test_curried_rotation_kernel_is_coefficient_type_agnostic(alg, kind):
                 assert same(actual, expected)
 
 
+def test_recorded_operator_preserves_a_custom_scalar(alg):
+    scale = _Interval(2, 3)
+
+    @alg.add_operator(symbolic=False)
+    def scaled(constant0):
+        return constant0 * scale
+
+    assert scaled(alg.vector(e1=4)).e1 == _Interval(8, 12)
+
+
 def test_curried_tensor_is_frozen_and_stays_in_the_autograd_graph(alg):
     """ The tensor is not a leaf, which torch refuses to deepcopy. """
     torch = pytest.importorskip('torch')

@@ -155,8 +155,9 @@ def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     optimized across those operators.
     """
     tapes = []
-    for (name, hint), (mvtype, keys), shape in zip(operator.codegen_input_types.items(), types_in, shapes_in):
-        tapes.append(TapeRecorder.fromname(operator.algebra, name, keys, mvtype=mvtype, shape=_unrolled_shape(hint, shape)))
+    inputs = zip(operator.codegen_input_types.values(), types_in, shapes_in)
+    for i, (hint, (mvtype, keys), shape) in enumerate(inputs):
+        tapes.append(TapeRecorder.fromname(operator.algebra, f'arg{i}', keys, mvtype=mvtype, shape=_unrolled_shape(hint, shape)))
     return do_compile(operator.codegen, *tapes, name=operator.name, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
 
 
@@ -662,17 +663,11 @@ def _record_on_tape(f: Map, args) -> TapeRecorder:
     """
     The tape of a Map on tapes, for a function added with
     :code:`symbolic=False` that calls it. It calls the code of the Map
-    by a name of its own in the namespace of the algebra. Any other
-    argument is a value that the recorded function uses: a number is
-    written into the code, and the values of a multivector are kept in
-    the namespace of the algebra.
+    by a name of its own in the namespace of the algebra. Captured
+    coefficients live in that namespace so they retain their type.
     """
-    algebra, tapes = f.algebra, []
-    for arg in args:
-        if isinstance(arg, MultiVector):
-            algebra.numspace[constant := f'constant{len(algebra.numspace)}'] = arg.values()
-            arg = TapeRecorder(algebra, constant, arg.keys(), type(arg), shape=arg.shape)
-        tapes.append(arg if isinstance(arg, TapeRecorder) else TapeRecorder(algebra, f'({arg},)', (0,), Scalar))
+    algebra = f.algebra
+    tapes = [arg if isinstance(arg, TapeRecorder) else TapeRecorder.from_constant(algebra, arg) for arg in args]
     code = _code_for(f.codes, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
     name = code.func.__name__
     while algebra.numspace.setdefault(name, code.wrapped_func) is not code.wrapped_func:
