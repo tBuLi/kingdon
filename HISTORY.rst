@@ -173,6 +173,7 @@ Unreleased
 * ``exp`` works on batches of bivectors whose arrays implement ``__array_namespace__`` of the array API standard, such as numpy and jax arrays; for others, such as torch tensors, provide the functions. Each element gets the right formula, whether it squares to a negative number (rotation), a positive one (boost, dilation) or zero (translation), so one batch can mix them. The dtype is kept, real or complex, and gradients are finite at zero and at large angles.
 * New ``log`` method, the principal logarithm of a simple rotor, for python numbers, arrays and sympy expressions. Like ``exp(cosh=, sinhc=, sqrt=)``, ``log(atanh=, sqrt=)`` takes user-provided functions.
 * ``exp`` and ``log`` never branch on the values of the coefficients, so array libraries can trace them to compile them or map them over a batch.
+* ``x.pss`` gives the pseudoscalar coefficient of ``x`` in any dimension (#64).
 * ``==`` works for multivectors with array coefficients and returns a single ``bool``. Multivectors are compared blade by blade: a blade missing on one side counts as zero, and the fixed values of a type count as coefficients, so multivectors of different types can be equal.
 * Operators are now Maps. You can specialize a Map for input types, curry it for argument values, compose it with other Maps, and raise it to a power. See the new documentation page on Maps.
 * Currying calculates the parts that use only the curried arguments one time, for numbers, arrays and symbols. If the curried argument enters the operation non-linearly, as ``R`` does in ``alg.sw(R)``, this makes each call cheaper.
@@ -190,11 +191,13 @@ Unreleased
 * Breaking: only parameters without a default value are arguments of an operator. Thus ``def d(a, b=2)`` takes one argument, and ``d(x, y)`` raises ``TypeError``.
 * An operator prints as its name and its arguments, for example ``gp(MultiVector, MultiVector)``.
 * Breaking: ``add_operator`` with ``symbolic=False`` raises ``TypeError`` for a keyword argument it does not know, such as the old ``outermorphism=True``, because such keywords go to the lambdifier and a ``symbolic=False`` operator has none.
+* ``kingdon.powers`` is renamed to ``kingdon.reductions``, since it now also holds ``tree_sum``. Importing ``kingdon.powers`` still works, but raises a ``FutureWarning``.
 
-**Fixes**
+**Bugfixes**
 
 * Common subexpression elimination (``cse=True``, the default) gave wrong results for some expressions, such as ``(a + b) * a`` on full multivectors. Now it gives the same results as ``cse=False``.
 * With ``cse=True``, an argument named ``t`` no longer gives wrong results, and an expression such as ``(a * s) * ~a + s * a * s`` no longer raises ``SyntaxError``.
 * With ``cse=True``, code generation no longer raises an error on a polynomial such as ``2 - 2*b2*b2``, or on some float coefficients smaller than 1.
 * A ``symbolic=False`` operator that uses a constant multivector, such as ``alg.blades.e12`` in ``a + (alg.blades.e12 | a)``, gives the correct keys and values.
 * A ``symbolic=False`` operator that calls an operator that is not yet compiled for these types no longer raises ``KeyError``.
+* Codegen no longer builds sums by adding terms one at a time to a growing total, which is quadratic in the number of terms, but pairwise with the new ``kingdon.reductions.tree_sum``. This applies to multiplying polynomials, to the products of multivectors and to common subexpression elimination, so e.g. division in a 5D ``full_layout`` algebra compiles in seconds instead of running forever (#94).
