@@ -248,9 +248,11 @@ class OperatorDict(Mapping):
 
     @cached_property
     def _dynamic_positions(self):
+        """Locate arguments whose first axis determines how many entries the symbolic pass unrolls."""
         return tuple(i for i, hint in enumerate(self._hints.values()) if isinstance(hint, Shape) and hint == (None,))
 
     def _cache_key(self, types, shapes):
+        """Key generated work by blade layout and the lengths of dynamically unrolled axes."""
         if not self._dynamic_positions:
             return types
         return types, tuple(shapes[i][0] for i in self._dynamic_positions)
