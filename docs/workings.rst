@@ -155,8 +155,9 @@ Kingdon keeps :code:`x` symbolic instead.
 - The first function calculates the curried coefficients :code:`K0, K1, ...` from the values of :code:`x`.
 - The second function takes the curried coefficients and the open arguments, and calculates the output.
 
-The operator dict keeps one :class:`~kingdon.operator_dict.CurryingCache` for each set of input types and keys.
-The currying cache holds the symbolic pass, and the two functions for each choice of curried arguments.
+The operator dict keeps one :class:`~kingdon.operator_dict.CurryingCache` for each combination of input types, blade keys and dynamically unrolled lengths.
+The currying cache holds the symbolic pass needed for currying and kernel extraction.
+The cache adds the two factored functions when a choice of curried arguments first needs them.
 Thus, :code:`f(x)` in a loop only calculates the curried coefficients, and compiles nothing.
 
 The kernel uses the same symbolic pass, for the whole layout of the declared types.
