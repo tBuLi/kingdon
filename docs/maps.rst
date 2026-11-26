@@ -67,18 +67,17 @@ Give :code:`None` to skip an argument, for example to curry the second argument.
     >>> x = alg.vector(name='x')
     >>> g = f(x)
     >>> g
-    f(a, MultiVector, MultiVector)
+    f(<curried Vector>, MultiVector, MultiVector)
     >>> h = f(None, x)
     >>> h
-    f(MultiVector, b, MultiVector)
+    f(MultiVector, <curried Vector>, MultiVector)
     >>> a, b, c = alg.vector([1, 2]), alg.vector([3, 4]), alg.bivector([5])
     >>> f(a)(b, c) == f(a, b, c)
     True
     >>> f(None, b)(a, c) == f(a, b, c)
     True
 
-A curried argument prints as the name of its position: :code:`a`, :code:`b`, and so on.
-The Map cannot know the name of the value that you gave.
+An open argument prints as its declared type. A curried argument shows the type of the stored value, such as :code:`<curried Vector>`.
 Currying works for any coefficient type, such as numbers, arrays and :mod:`sympy` expressions.
 A curried :code:`torch` tensor stays in the autograd graph.
 The Map keeps a copy of the value, so a later change of :code:`a` in place does not change :code:`f(a)`.
@@ -96,7 +95,7 @@ These parts are the *curried coefficients*, :code:`K0` and :code:`K1` in the gen
     >>> y = alg.vector(name='y')
     >>> rotation = alg.sw(R)
     >>> rotation
-    sw(a, MultiVector)
+    sw(<curried Bireflection>, MultiVector)
     >>> print(inspect.getsource(rotation[y,].func.__wrapped__))
     def sw_9_x_6_curried(K, B):
         """
@@ -143,7 +142,7 @@ The only difference is that there is no performance improvement due to currying.
     ... def p(a, b):
     ...     return a * b
     >>> p(a)
-    p(a, MultiVector)
+    p(<curried Vector>, MultiVector)
     >>> p(a)(b) == p(a, b)
     True
     >>> p(a).kernel.shape
@@ -179,7 +178,7 @@ The composition prints the outer Map around the inner Maps.
     >>> rotate = alg.sw(R, Vector)
     >>> double = alg.gp(2, Vector)
     >>> double * rotate
-    gp(gp(a, Vector), sw(c, Vector))
+    gp(gp(<curried Scalar>, Vector), sw(<curried Bireflection>, Vector))
     >>> (double * rotate)(a, b) == double(a) * rotate(b)
     True
     >>> alg.gp(rotate, Vector)(a, b) == rotate(a) * b
@@ -189,7 +188,6 @@ The composition prints the outer Map around the inner Maps.
 
 Each Map operand brings its own open arguments, in sequence.
 Thus :code:`double * rotate` has two open arguments.
-A curried argument prints as the name of its position among all arguments of the composition, so the rotor of :code:`rotate` prints as :code:`c`.
 This also makes a product of multilinear maps multilinear.
 A multivector operand is curried, so :code:`R >> f` is the Map :code:`(a, b, c) -> R >> f(a, b, c)`.
 A sum or difference of two Maps is different, because the two Maps share their open arguments.
@@ -375,7 +373,7 @@ For example, :code:`(2 * S).outermorphism` works, and so does the outermorphism 
     >>> R3 = np.cos(.3) + np.sin(.3) * alg3.blades.e12
     >>> rotate3 = R3 >> Vector
     >>> rotate3
-    sw(a, Vector)
+    sw(<curried Bireflection>, Vector)
     >>> u, v = alg3.vector([1., 2., 3.]), alg3.vector([0., 1., 4.])
     >>> np.allclose(rotate3.outermorphism(u ^ v).values(), (R3 >> (u ^ v)).values())
     True

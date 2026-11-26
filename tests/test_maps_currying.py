@@ -225,8 +225,8 @@ def test_curried_map_checks_the_open_arguments_algebra():
 
 def test_curried_map_prints_each_argument_in_its_position(alg, x):
     f = add_f(alg)
-    assert repr(f(x)) == 'f(a, MultiVector, MultiVector)'
-    assert repr(f(None, x)) == 'f(MultiVector, b, MultiVector)'
+    assert repr(f(x)) == 'f(<curried Vector>, MultiVector, MultiVector)'
+    assert repr(f(None, x)) == 'f(MultiVector, <curried Vector>, MultiVector)'
 
 
 def test_curried_map_rejects_more_arguments_than_it_has_open(alg, x, y, z):
