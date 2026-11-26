@@ -2,8 +2,8 @@
 Maps
 ====
 
-Each operator in :code:`kingdon` is a *Map*: a function from multivectors to a multivector that the algebra generates code for.
-You can call a Map, restrict it to input types, curry it, compose it with other Maps, and get its kernel.
+Each operator in :code:`kingdon` is a *Map*: a function from multivectors to a multivector.
+You can call a Map, restrict it to specific input types, curry it, compose it with other Maps, and get its kernel.
 You make a Map with :meth:`~kingdon.algebra.Algebra.add_operator`.
 The built-in operators, such as :code:`alg.gp` and :code:`alg.sw`, are Maps too.
 
@@ -21,9 +21,8 @@ The built-in operators, such as :code:`alg.gp` and :code:`alg.sw`, are Maps too.
 
 A Map prints each argument in its position.
 An argument that the Map still needs is an *open argument*, and it prints as its type.
-An argument without a type hint is a :code:`MultiVector`.
+An argument without a declared type hint defaults to type :code:`MultiVector`.
 The number of open arguments of a Map is its *arity*.
-Only parameters without a default value are arguments, so :code:`def d(a, b=2)` has arity 1.
 
 Kingdon generates the code of a Map at the first call with given types and keys of the inputs.
 
@@ -31,12 +30,15 @@ Kingdon generates the code of a Map at the first call with given types and keys 
     All of this works with :code:`symbolic=True` and with the default :code:`symbolic=False`, in small and in large algebras.
     The only difference is what currying calculates in advance: a Map without a symbolic compile calculates nothing, see `Partial application`_.
 
+Evaluation
+----------
+
 Specialization
 --------------
 
-When you give a type in place of a multivector, the Map declares that type for the argument.
-The argument stays open.
-The result is a new Map with the same open arguments.
+When you give a multivector type in place of a multivector instance, the Map declares that type for the argument, 
+but the argument stays open.
+The result is a new Map with the same number of open arguments but with different types.
 
 ::
 
@@ -46,18 +48,19 @@ The result is a new Map with the same open arguments.
     >>> m is f(Vector, Vector, Bivector)
     True
 
-A type hint on the function is the first specialization, and a later one replaces it.
 A specialization says which input layouts the kernel, the shape and the outermorphism of the Map are for.
-It describes and does not check, as a type hint in Python: :code:`m` still works on any multivector, and runs the same generated code as :code:`f`.
-Kingdon does not add a specialization to :code:`alg.registry`.
+However, it describes and does not check, consistent with type hints Python: :code:`m` still works on any multivector, and runs the same generated code as :code:`f`.
+The goal of specialization will become clear once we start computing kernels.
 
 Currying
 --------
 
-When you give a multivector in place of a type, the Map uses it as the value of that argument.
+When you give a number of multivector instance less than the arity of the map, 
+the Map uses it as the value of that argument, while leaving the others open.
 This is *currying*.
 The result is a Map of the same kind, with one open argument fewer.
 Give :code:`None` to skip an argument, for example to curry the second argument.
+(You can also skip with a specific type to specialize and curry at the same time.)
 
 ::
 
@@ -76,12 +79,13 @@ Give :code:`None` to skip an argument, for example to curry the second argument.
 
 A curried argument prints as the name of its position: :code:`a`, :code:`b`, and so on.
 The Map cannot know the name of the value that you gave.
-Currying works for numbers, arrays and :mod:`sympy` expressions.
+Currying works for any coefficient type, such as numbers, arrays and :mod:`sympy` expressions.
 A curried :code:`torch` tensor stays in the autograd graph.
 The Map keeps a copy of the value, so a later change of :code:`a` in place does not change :code:`f(a)`.
 
-If the curried argument enters the operation non-linearly, currying makes each call cheaper.
-In the sandwich product :code:`R >> y`, the rotor :code:`R` enters two times.
+If the curried argument enters the operation non-linearly, 
+currying has the benefit of making each call cheaper.
+For example, in the sandwich product :code:`R >> y`, the rotor :code:`R` enters two times.
 Kingdon calculates the parts of the calculation that use only :code:`R` one time, and uses them again in each call.
 These parts are the *curried coefficients*, :code:`K0` and :code:`K1` in the generated code:
 
@@ -104,16 +108,17 @@ These parts are the *curried coefficients*, :code:`K0` and :code:`K1` in the gen
     >>> print(alg.sw[R, y].func.__doc__.strip())
     9 muls / 0 divs / 3 adds
 
-Thus a call of :code:`rotation` does 4 multiplications, not 9.
+Thus a call of :code:`rotation` does 4 multiplications, not 9, 
+because the values of :code:`K0` and :code:`K1` were precomputed and can be reused for every call to :code:`rotation`.
 The time that this saves depends on the inputs.
 For floats, the call itself takes most of the time, so the gain is small.
 For a batch of rotors, the gain is large.
-If the curried argument enters linearly, as :code:`x` does in :code:`x * y`, there is nothing to calculate in advance.
-Then currying does not make the calls faster.
+If the curried argument enters linearly, as :code:`x` does in :code:`x * y`, there is nothing to calculate in advance
+and currying does not make the calls faster.
 
 When you curry a Map in a loop, kingdon does not compile again for each new value.
 It only calculates the curried coefficients again.
-All curried versions of a Map with the same types and keys use the same generated code.
+Curried Maps share the generated factors when the input types, keys, unrolled dimensions and positions of the curried arguments agree.
 
 .. note::
     A curried Map calculates its curried coefficients at the first call with given types and keys of the inputs, and keeps them for later calls with the same keys.
@@ -125,12 +130,12 @@ All curried versions of a Map with the same types and keys use the same generate
 Partial application
 ~~~~~~~~~~~~~~~~~~~
 
-A Map without a symbolic compile has nothing to calculate in advance.
-Thus it only remembers a given argument until the call.
-This is *partial application*.
-It applies to operators that you make with :code:`symbolic=False`, which is the default of :code:`add_operator`, to operators with a :code:`codegen_symbolcls` of their own, and to the built-in operators of a large algebra.
+A Map without a symbolic compile is not curried.
+Instead, it simply remembers the given arguments until the call.
+Technically this is *partial application*.
+It applies to operators that you make with :code:`symbolic=False`, which is the default of :code:`add_operator`, and to the built-in operators of a large algebra.
 The result is a Map like all others: it prints the same, and you can compose it and get its shape, its kernel and its outermorphism.
-Only the calls do not become faster.
+The only difference is that there is no performance improvement due to currying.
 
 ::
 
@@ -195,7 +200,7 @@ A decorated operator takes each Map operand’s open arguments in sequence, even
 The *power* :code:`f ** n` applies a Map to its own output :code:`n` times.
 Thus :code:`(f ** 2)(x)` is :code:`f(f(x))`, and :code:`f ** 0` is the identity.
 This is different from :code:`f * f`, which has two open arguments.
-Negative and fractional powers raise a :class:`ValueError`, because they are kept for the inverse and the roots of a Map.
+Negative and fractional powers raise a :class:`ValueError`, because they are kept for the inverse and the roots of a Map, which are yet to be implemented.
 
 ::
 
@@ -205,7 +210,6 @@ Negative and fractional powers raise a :class:`ValueError`, because they are kep
     True
 
 :code:`-f`, :code:`f.neg()` and :code:`alg.neg(f)` negate the output of a Map pointwise, so :code:`(-f)(*args) == -f(*args)`.
-Other built-in unary operations, such as :code:`~f` and :code:`alg.reverse(f)`, raise a :class:`TypeError`.
 
 Multilinearity and the kernel
 -----------------------------
@@ -218,12 +222,12 @@ The last Map is not multilinear, because its first argument enters :code:`sw` tw
 
 A multilinear map has a *kernel*: its coefficients on the basis blades of its inputs.
 The kernel is a multivector of the output type, with one more axis for each input.
-It is not the null space.
+(It is not the null space.)
 Kingdon calculates the kernel when you ask for it, for the full layout of the declared input types.
 This is what a specialization is for: it says which layouts the kernel has.
 On a Map that is not multilinear, the kernel raises a :class:`TypeError`.
-Kingdon checks this only when you ask for the kernel, and does not hide errors from the check.
-Thus :code:`alg.sw.kernel` raises a :class:`TypeError` which tells you that :code:`x` must be a versor.
+Kingdon checks multilinearity only when you explicitly ask for the kernel.
+For example, :code:`alg.sw.kernel` raises a :class:`TypeError` since it is not multilinear in all of its arguments.
 
 ::
 
@@ -271,7 +275,6 @@ For the same reason :code:`pga2d.add(Point, Point)` has a kernel, while :code:`p
 
 The kernel agrees with the Map on inputs of the declared types.
 On other inputs it is the multilinear extension, while the Map is the operation itself.
-The kernel runs the function of the Map on kingdon's own symbols, whatever its :code:`codegen_symbolcls` is.
 
 Maps from a kernel
 ------------------
