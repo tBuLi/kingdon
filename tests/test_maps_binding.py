@@ -143,4 +143,4 @@ def test_specialization_on_a_type_not_declared_on_the_algebra_is_not_checked(alg
     assert repr(f(Point)) == 'f(Point, MultiVector, MultiVector)'
     assert repr(large(Vector)) == 'f(Vector, MultiVector, MultiVector)'
     assert repr(alg7.reverse(Vector)) == 'reverse(Vector)'
-    assert repr(alg7.add(y, Vector)) == 'add(a, Vector)'
+    assert repr(alg7.add(y, Vector)) == 'add(<curried MultiVector>, Vector)'

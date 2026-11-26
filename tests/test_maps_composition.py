@@ -188,7 +188,7 @@ def test_composition_keeps_fixed_components():
 
 
 def test_composition_prints_the_outer_map_around_the_inner_one(alg, h):
-    assert repr(sample(alg.bireflection) >> h) == 'sw(a, h(MultiVector, MultiVector))'
+    assert repr(sample(alg.bireflection) >> h) == 'sw(<curried Bireflection>, h(MultiVector, MultiVector))'
 
 
 def test_composition_can_be_curried(f, g, a, b):

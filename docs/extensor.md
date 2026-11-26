@@ -48,11 +48,11 @@ Calling a map with an instance curries it. ``None`` skips an argument.
 
 ```py
 >>> g
-f(a, MultiVector, MultiVector)
+f(<curried Vector>, MultiVector, MultiVector)
 >>> h
-f(MultiVector, b, MultiVector)
+f(MultiVector, <curried Vector>, MultiVector)
 ```
-An open argument prints as its type, and a curried argument as a name for its position (``a``, ``b``, ...), since the map cannot know what the value was called.
+An open argument prints as its declared type. A curried argument shows the type of the stored value, such as `<curried Vector>`.
 
 After currying, ``g`` and ``h`` are equivalent to the following:
 ```py
@@ -187,7 +187,7 @@ The last kernel is shown as a list of three matrices; its actual ``M.kernel.valu
 >>> R = alg.bireflection(name='R')
 >>> f_rotated = R >> f
 >>> f_rotated
-sw(a, f(MultiVector, MultiVector, MultiVector))
+sw(<curried Bireflection>, f(MultiVector, MultiVector, MultiVector))
 ```
 A binary operator or a map applied to maps gives a map.
 Each operand brings its own open arguments, so ``f * g`` is ``(a, b) -> f(a) * g(b)``, except for ``f + g`` and ``f - g``, which share them.

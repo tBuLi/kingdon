@@ -29,7 +29,6 @@ from dataclasses import dataclass, field, replace, InitVar
 from collections.abc import Mapping, Callable, Iterable
 from functools import wraps, cached_property, partial, reduce
 import inspect
-import string
 
 import numpy as np
 
@@ -447,7 +446,7 @@ class Map:
 
     def __repr__(self):
         output = _resolved_signature(self.operator.codegen).return_annotation
-        arguments = (a.__name__ if isinstance(a, MultiVectorType) else string.ascii_lowercase[i] for i, a in enumerate(self.arguments))
+        arguments = (a.__name__ if isinstance(a, MultiVectorType) else f'<curried {type(a).__name__}>' for a in self.arguments)
         return _print_template(self.operator).format(*arguments) + (f' -> {output.__name__}' if output not in (inspect.Signature.empty, self.algebra.mvtype) else '')
 
     def __call__(self, *args):
