@@ -33,7 +33,7 @@ import inspect
 import numpy as np
 
 import kingdon.operators as ops
-from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, do_compile, do_compile_curried, do_compile_symbolic, kernel_entries, open_output_index, resolve_layout, symbolic_pass
+from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, compile_symbolic_pass, do_compile, do_compile_curried, kernel_entries, open_output_index, resolve_layout, symbolic_pass
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -69,14 +69,6 @@ def resolve_and_expand(func):
         return func(*mvs)
 
     return wrapper
-
-
-def _type_and_keys(mv: MultiVector) -> tuple[type, tuple[int]]:
-    """
-    What the code for a multivector depends on, and so the key of the
-    code caches.
-    """
-    return type(mv), mv.keys()
 
 
 def _layout_keys(algebra, mvtype: type) -> tuple[int]:
@@ -141,8 +133,11 @@ def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     compile a symbolic pass of its function. This is the only one with
     which a curried Map factors, see :class:`CurryingCache`.
     """
-    mvs = _symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls)
-    return do_compile_symbolic(operator.codegen, *mvs, name=operator.name, **_codegen_options(operator))._replace(simplify=True)
+    if _factors_when_curried(operator):
+        symbolic = _currying_cache_for(operator, types_in, shapes_in).symbolic
+    else:
+        symbolic = symbolic_pass(operator.codegen, *_symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls), name=operator.name)
+    return compile_symbolic_pass(symbolic, operator.algebra, **_codegen_options(operator))._replace(simplify=True)
 
 
 def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
@@ -223,10 +218,10 @@ class OperatorDict(Mapping):
         return len(self.operator_dict)
 
     def __getitem__(self, mvs: tuple[MultiVector]) -> CompiledExpression:
-        return _code_for(self, tuple(map(_type_and_keys, mvs)), [mv.shape for mv in mvs])
+        return _code_for(self, tuple((type(mv), mv.keys()) for mv in mvs), [mv.shape for mv in mvs])
 
     def __contains__(self, mvs: tuple[MultiVector]):
-        return self._cache_key(tuple(map(_type_and_keys, mvs)), [mv.shape for mv in mvs]) in self.operator_dict
+        return self._cache_key(tuple((type(mv), mv.keys()) for mv in mvs), [mv.shape for mv in mvs]) in self.operator_dict
 
     def __iter__(self):
         return iter(self.operator_dict)
@@ -426,7 +421,7 @@ class Map:
     @cached_property
     def arity(self) -> int:
         """ The number of open arguments. """
-        return len(_open_types(self))
+        return sum(isinstance(arg, MultiVectorType) for arg in self.arguments)
 
     @cached_property
     def codes(self) -> OperatorDict:
@@ -435,7 +430,7 @@ class Map:
         arguments. That of a curried Map holds what it needs of the
         curried arguments, so it has an OperatorDict of its own.
         """
-        if not _curried_values(self):
+        if self.arity == len(self.arguments):
             return self.operator
         codes = replace(self.operator, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in))
         codes.codegen_input_types = {name: hint for (name, hint), arg in zip(self.operator.codegen_input_types.items(), self.arguments) if isinstance(arg, MultiVectorType)}
@@ -478,7 +473,9 @@ class Map:
             coordinates.
         """
         factors, entries = _kernel_factors_and_entries(self)
-        coefficients = _curried_coefficients(self, factors)
+        curried = [arg for arg in self.arguments if isinstance(arg, MultiVector)]
+        calculate = factors.coefficients.func if any(mv.issymbolic for mv in curried) else factors.coefficients.wrapped_func
+        coefficients = calculate(*(mv.values() for mv in curried))
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
         batch = _batch_shape(self)
@@ -486,7 +483,7 @@ class Map:
             # An empty slice can take any batch shape, even when all its argument's
             # coefficients were discarded. Its sum does not read their values.
             template = zero if getattr(zero, 'shape', ()) else next(
-                (c for mv in _curried_values(self).values() for c in mv.values() if getattr(c, 'shape', ())),
+                (c for mv in curried for c in mv.values() if getattr(c, 'shape', ())),
                 np.empty(0, dtype=int),
             )
             zero = zero + template[:0].reshape((0, *batch)).sum(axis=0)
@@ -498,7 +495,7 @@ class Map:
             number, i = entries.get(position, (0, None))
             return zero + (number if i is None else number * coefficients[i])
 
-        lengths = [len(_layout_keys(self.algebra, mvtype)) for mvtype in _open_types(self)]
+        lengths = [len(_layout_keys(self.algebra, mvtype)) for mvtype in self.arguments if isinstance(mvtype, MultiVectorType)]
         keys = mvtype.sanitize_keys_grades(self.algebra, full_layout=False) if mvtype in self.algebra._type_layouts else factors.code.keys_out
         return mvtype.fromkeysvalues(self.algebra, keys, [axis((out.get(key),), lengths) for key in keys], values_asarray=self.operator.values_asarray)
 
@@ -510,7 +507,8 @@ class Map:
     @cached_property
     def outermorphism(self) -> Map:
         """ The extension of this linear Map from vectors to vectors to all grades, such that :code:`f.outermorphism(a ^ b) == f(a) ^ f(b)`. """
-        if _open_types(self) != (Vector,) or not set(_code_for_declared_types(self).keys_out) <= set(_layout_keys(self.algebra, Vector)):
+        open_types = [arg for arg in self.arguments if isinstance(arg, MultiVectorType)]
+        if open_types != [Vector] or not set(_code_for_declared_types(self).keys_out) <= set(_layout_keys(self.algebra, Vector)):
             raise TypeError(f'{self!r} is not a Map from vectors to vectors, so it has no outermorphism.')
         _kernel_factors_and_entries(self)  # A Map that is not linear raises here.
         algebra, operator, position = self.algebra, self.operator, self.arguments.index(Vector)
@@ -540,16 +538,6 @@ def _print_template(operator: OperatorDict) -> str:
     return operator.name if '{' in operator.name else f"{operator.name}({', '.join('{%d}' % i for i in range(len(operator.codegen_input_types)))})"
 
 
-def _open_types(f: Map) -> tuple[type]:
-    """ The declared types of the open arguments. """
-    return tuple(a for a in f.arguments if isinstance(a, MultiVectorType))
-
-
-def _curried_values(f: Map) -> dict[int, MultiVector]:
-    """ The values of the curried arguments by their position. """
-    return {i: a for i, a in enumerate(f.arguments) if not isinstance(a, MultiVectorType)}
-
-
 def _with_curried(f: Map, given, of=lambda mv: mv) -> tuple:
     """
     One item per argument of the operator of :code:`f`: those in
@@ -560,14 +548,12 @@ def _with_curried(f: Map, given, of=lambda mv: mv) -> tuple:
     return tuple(next(given) if isinstance(a, MultiVectorType) else of(a) for a in f.arguments)
 
 
-def _currying_cache_for(f: Map, types_in, shapes_in) -> CurryingCache:
+def _currying_cache_for(operator: OperatorDict, types, shapes) -> CurryingCache:
     """
-    The :class:`CurryingCache` of the operator of a Map for these types
-    and keys of its open arguments and those of its curried ones.
+    Return the operator’s shared :class:`CurryingCache` for the types and keys
+    of all arguments, including curried ones, and their unrolled dimensions.
     """
-    types = _with_curried(f, types_in, _type_and_keys)
-    shapes = _with_curried(f, shapes_in, lambda mv: mv.shape)
-    return _cached(f.operator._currying_caches, f.operator._cache_key(types, shapes), lambda: CurryingCache(f.operator, types, shapes))
+    return _cached(operator._currying_caches, operator._cache_key(types, shapes), lambda: CurryingCache(operator, types, shapes))
 
 
 def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
@@ -578,30 +564,23 @@ def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
     coefficients, calculated here, and otherwise their values, placed
     between the open arguments.
     """
+    types = _with_curried(f, types_in, lambda mv: (type(mv), mv.keys()))
+    shapes = _with_curried(f, shapes_in, lambda mv: mv.shape)
+    curried = {i: arg for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector)}
+    # Symbolic coefficients bypass the numerical wrapper, just as symbolic open arguments do.
+    func_name = 'func' if any(mv.issymbolic for mv in curried.values()) else 'wrapped_func'
     if _factors_when_curried(f.operator):
-        factors = _currying_cache_for(f, types_in, shapes_in).factor(tuple(_curried_values(f)))
-        code, coefficients = factors.code, _curried_coefficients(f, factors)
+        factors = _currying_cache_for(f.operator, types, shapes).factor(tuple(curried))
+        code = factors.code
+        coefficients = getattr(factors.coefficients, func_name)(*(mv.values() for mv in curried.values()))
         held = lambda func: partial(func, coefficients)
     else:
-        code = _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: mv.shape))
+        code = _code_for(f.operator, types, shapes)
         if code.output_mv_idx is not None:
-            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, _curried_values(f)))
+            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, curried))
         of = (lambda mv: mv) if isinstance(code, DirectExpression) else (lambda mv: mv.values())
         held = lambda func: lambda *given: func(*_with_curried(f, given, of))
-    return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(getattr(code, _curried_func_name(f))))
-
-
-def _curried_coefficients(f: Map, factors: CurriedCode) -> list:
-    """
-    The curried coefficients of the values of the curried arguments of
-    :code:`f`, which its code and its kernel take.
-    """
-    return getattr(factors.coefficients, _curried_func_name(f))(*(mv.values() for mv in _curried_values(f).values()))
-
-
-def _curried_func_name(f: Map) -> str:
-    """ Which function of its code a curried Map runs: symbols do not go through the wrapper, as in :class:`~kingdon.codegen.CompiledExpression`. """
-    return 'func' if any(mv.issymbolic for mv in _curried_values(f).values()) else 'wrapped_func'
+    return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(getattr(code, func_name)))
 
 
 @resolve_and_expand
@@ -729,21 +708,31 @@ def _compose(f: Map, args) -> Map:
     return _with_arguments(_cached(f._maps, key, make_map), tuple(arguments))
 
 
-def _declared_types_and_keys(f: Map) -> tuple:
+def _declared_inputs(f: Map):
     """
-    The declared types of the open arguments with the keys of their
-    whole layout, for which the output type, the shape and the kernel of
-    a Map are found.
+    Return the input types, keys and shapes used to find a Map’s output type, shape and kernel.
+    Open arguments use the whole layout of their declared type and an empty batch shape.
+    Curried arguments supply their actual keys and shapes.
     """
-    return tuple((mvtype, mvtype.sanitize_keys_grades(f.algebra, full_layout=False)) for mvtype in _open_types(f))
+    types = []
+    shapes = []
+    for arg in f.arguments:
+        if isinstance(arg, MultiVectorType):
+            types.append((arg, arg.sanitize_keys_grades(f.algebra, full_layout=False)))
+            shapes.append(())
+        else:
+            types.append((type(arg), arg.keys()))
+            shapes.append(arg.shape)
+    return tuple(types), tuple(shapes)
 
 
 def _code_for_declared_types(f: Map) -> CompiledExpression:
     """ The code for the whole layout of the declared types, which says what a Map returns. No curried coefficients are calculated for it. """
-    types_in, shapes_in = _declared_types_and_keys(f), ((),) * f.arity
-    if _factors_when_curried(f.operator) and _curried_values(f):
-        return _currying_cache_for(f, types_in, shapes_in).factor(tuple(_curried_values(f))).code
-    return _code_for(f.operator, _with_curried(f, types_in, _type_and_keys), _with_curried(f, shapes_in, lambda mv: mv.shape))
+    inputs = _declared_inputs(f)
+    if _factors_when_curried(f.operator) and f.arity < len(f.arguments):
+        positions = tuple(i for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector))
+        return _currying_cache_for(f.operator, *inputs).factor(positions).code
+    return _code_for(f.operator, *inputs)
 
 
 def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
@@ -752,7 +741,8 @@ def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
     declared types of the open arguments, fixed components included, and
     the entries of the kernel that they give.
     """
-    cache, positions = _currying_cache_for(f, _declared_types_and_keys(f), ((),) * f.arity), tuple(_curried_values(f))
+    cache = _currying_cache_for(f.operator, *_declared_inputs(f))
+    positions = tuple(i for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector))
     if (entries := cache.kernel_entries(positions)) is None:
         raise TypeError(f'{f!r} is not multilinear, so it has no kernel.')
     return cache.factor(positions), entries
@@ -762,7 +752,7 @@ def _batch_shape(f: Map) -> tuple[int]:
     """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
     # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
     axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator.codegen_input_types.values()]
-    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in _curried_values(f).items()))
+    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in enumerate(f.arguments) if isinstance(mv, MultiVector)))
 
 
 def _map_of_function(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> Map:

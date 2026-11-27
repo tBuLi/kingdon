@@ -149,12 +149,16 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
 
 def _symbolic_layout(mv: MultiVector) -> dict:
     """ The layout of a symbolic multivector: a coefficient that is a number is a fixed component, and any other is free. """
-    def is_number(x):
-        try: float(x); return True
-        except (ValueError, TypeError): return False
-    layout = {k: float(f) if is_number(f := str(v)) else ... for k, v in mv.items()}
-    # A zero coefficient carries no structural information: but full_layout could result in zeros.
-    return {k: v for k, v in layout.items() if v != 0.0}
+    layout = {}
+    for key, coefficient in mv.items():
+        try:
+            value = float(str(coefficient))
+        except (ValueError, TypeError):
+            value = ...
+        # Full layouts can contain explicit zeros, which carry no structural information.
+        if value != 0:
+            layout[key] = value
+    return layout
 
 
 def _function_name(name: str, mvs) -> str:
@@ -230,8 +234,12 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
     :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
     :return: Instance of :class:`CompiledExpression`.
     """
-    algebra = mvs[0].algebra
     symbolic = symbolic_pass(codegen, *mvs, name=name)
+    return compile_symbolic_pass(symbolic, mvs[0].algebra, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
+
+
+def compile_symbolic_pass(symbolic: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
+    """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
     func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic.args, symbolic.exprs, funcname=symbolic.name, cse=algebra.cse, output_mv_idx=symbolic.output_mv_idx)
     return CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, symbolic.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic.res_layout)
 
