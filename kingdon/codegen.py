@@ -169,7 +169,7 @@ def _function_name(name: str, mvs) -> str:
 @dataclass
 class SymbolicPass:
     """
-    What a symbolic pass of a function gives, see :func:`symbolic_pass`.
+    What a symbolic pass of a function gives, see :func:`do_symbolic_pass`.
     :func:`do_compile_symbolic` lambdifies it into the code of an
     operator, and :func:`do_compile_curried` factors it first, into the
     code of a curried Map.
@@ -183,7 +183,7 @@ class SymbolicPass:
     output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
 
 
-def symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
+def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     """
     Run :code:`codegen` on the symbolic :code:`mvs`, which is the first
     step of generating its code, and find the type of its output from
@@ -223,7 +223,7 @@ def symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
     """
     Generate the code of an operator: lambdify its
-    :func:`symbolic_pass`.
+    :func:`do_symbolic_pass`.
 
     :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
         that returns a :class:`~kingdon.multivector.MultiVector`.
@@ -234,14 +234,14 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
     :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
     :return: Instance of :class:`CompiledExpression`.
     """
-    symbolic = symbolic_pass(codegen, *mvs, name=name)
-    return compile_symbolic_pass(symbolic, mvs[0].algebra, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
+    symbolic_pass = do_symbolic_pass(codegen, *mvs, name=name)
+    return compile_symbolic_pass(symbolic_pass, mvs[0].algebra, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
 
 
-def compile_symbolic_pass(symbolic: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
+def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
     """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
-    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic.args, symbolic.exprs, funcname=symbolic.name, cse=algebra.cse, output_mv_idx=symbolic.output_mv_idx)
-    return CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, symbolic.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic.res_layout)
+    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic_pass.args, symbolic_pass.exprs, funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=symbolic_pass.output_mv_idx)
+    return CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
 
 
 def factor_out_coefficients(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
@@ -346,7 +346,7 @@ def open_output_index(output, curried):
     return output - sum(i < output for i in curried)
 
 
-def do_compile_curried(symbolic: SymbolicPass, algebra, curried: tuple[int, ...], lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CurriedCode:
+def do_compile_curried(symbolic_pass: SymbolicPass, algebra, curried: tuple[int, ...], lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CurriedCode:
     """
     Generate the code of a Map with the multivectors at the positions in
     :code:`curried` curried, from the symbolic pass of its operator.
@@ -358,21 +358,21 @@ def do_compile_curried(symbolic: SymbolicPass, algebra, curried: tuple[int, ...]
     """
     lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
     wrapper = wrapper or (lambda func: func)
-    output = open_output_index(symbolic.output_mv_idx, curried)
-    held = {arg: values for i, (arg, values) in enumerate(symbolic.args.items()) if i in curried}
-    remaining = {arg: values for i, (arg, values) in enumerate(symbolic.args.items()) if i not in curried}
+    output = open_output_index(symbolic_pass.output_mv_idx, curried)
+    held = {arg: values for i, (arg, values) in enumerate(symbolic_pass.args.items()) if i in curried}
+    remaining = {arg: values for i, (arg, values) in enumerate(symbolic_pass.args.items()) if i not in curried}
     symbols = [[_rp_var_name(v) for v in flatten(values)] for values in remaining.values()]
     prefix = 'K'
-    while any(_rp_var_name(v).startswith(prefix) for v in flatten(list(symbolic.args.values()))):
+    while any(_rp_var_name(v).startswith(prefix) for v in flatten(list(symbolic_pass.args.values()))):
         prefix += '_'
-    coefficients, exprs = factor_out_coefficients(symbolic.exprs, set().union(*symbols), prefix)
+    coefficients, exprs = factor_out_coefficients(symbolic_pass.exprs, set().union(*symbols), prefix)
     names = [f'{prefix}{i}' for i in range(len(coefficients))]
-    calculate = lambdifier(held, coefficients, funcname=f'{symbolic.name}_coefficients', cse=algebra.cse)
+    calculate = lambdifier(held, coefficients, funcname=f'{symbolic_pass.name}_coefficients', cse=algebra.cse)
     # The generated function takes the coefficients before the open arguments.
     options = {'output_mv_idx': output + 1} if output is not None else {}
-    func = lambdifier({prefix: [RationalPolynomial.fromname(name) for name in names], **remaining}, exprs, funcname=f'{symbolic.name}_curried', cse=algebra.cse, **options)
+    func = lambdifier({prefix: [RationalPolynomial.fromname(name) for name in names], **remaining}, exprs, funcname=f'{symbolic_pass.name}_curried', cse=algebra.cse, **options)
     return CurriedCode(CompiledExpression(algebra, (), calculate, None, wrapped_func=wrapper(calculate)),
-                   CompiledExpression(algebra, symbolic.keys, func, symbolic.mvtype, output_mv_idx=output, wrapped_func=wrapper(func), values_asarray=values_asarray, simplify=True), exprs, names, symbols)
+                   CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, output_mv_idx=output, wrapped_func=wrapper(func), values_asarray=values_asarray, simplify=True), exprs, names, symbols)
 
 
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
