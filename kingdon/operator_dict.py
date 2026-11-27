@@ -33,7 +33,7 @@ import inspect
 import numpy as np
 
 import kingdon.operators as ops
-from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, compile_symbolic_pass, do_compile, do_compile_curried, kernel_entries, open_output_index, resolve_layout, symbolic_pass
+from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, compile_symbolic_pass, do_compile, do_compile_curried, kernel_entries, open_output_index, resolve_layout, do_symbolic_pass
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -134,10 +134,10 @@ def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     which a curried Map factors, see :class:`CurryingCache`.
     """
     if _factors_when_curried(operator):
-        symbolic = _currying_cache_for(operator, types_in, shapes_in).symbolic
+        symbolic_pass = _currying_cache_for(operator, types_in, shapes_in).symbolic_pass
     else:
-        symbolic = symbolic_pass(operator.codegen, *_symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls), name=operator.name)
-    return compile_symbolic_pass(symbolic, operator.algebra, **_codegen_options(operator))._replace(simplify=True)
+        symbolic_pass = do_symbolic_pass(operator.codegen, *_symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls), name=operator.name)
+    return compile_symbolic_pass(symbolic_pass, operator.algebra, **_codegen_options(operator))._replace(simplify=True)
 
 
 def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
@@ -319,19 +319,19 @@ class CurryingCache:
     operator: OperatorDict
     types: tuple
     shapes: InitVar[tuple]
-    symbolic: SymbolicPass = field(init=False)
+    symbolic_pass: SymbolicPass = field(init=False)
     factors: dict = field(default_factory=dict, init=False)  # The :class:`~kingdon.codegen.CurriedCode` for each set of curried positions.
     entries: dict = field(default_factory=dict, init=False)  # The kernel entries for each set of curried positions.
 
     def __post_init__(self, shapes):
-        self.symbolic = symbolic_pass(self.operator.codegen, *_symbolic_mvs(self.operator, self.types, shapes, RationalPolynomial.fromname), name=self.operator.name)
+        self.symbolic_pass = do_symbolic_pass(self.operator.codegen, *_symbolic_mvs(self.operator, self.types, shapes, RationalPolynomial.fromname), name=self.operator.name)
 
     def factor(self, positions: tuple[int, ...]) -> CurriedCode:
         """
         The code that calculates the curried coefficients of the
         arguments at :code:`positions`, and the code that takes them.
         """
-        return _cached(self.factors, positions, lambda: do_compile_curried(self.symbolic, self.operator.algebra, positions, **_codegen_options(self.operator)))
+        return _cached(self.factors, positions, lambda: do_compile_curried(self.symbolic_pass, self.operator.algebra, positions, **_codegen_options(self.operator)))
 
     def kernel_entries(self, positions: tuple[int, ...]) -> dict | None:
         """
