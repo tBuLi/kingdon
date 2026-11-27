@@ -65,7 +65,7 @@ _Avoid_: split
 The two functions that factoring a curried Map gives: one calculates the curried coefficients from the curried arguments, the other calculates the output from the curried coefficients and the open arguments.
 
 **Curried coefficients**:
-The parts of a curried Map's calculation that use only its curried arguments, calculated once and reused on every call. For a multilinear map without denominators, these are the entries of its kernel.
+The parts of a curried Map's calculation that use only its curried arguments, calculated once and reused on every call. Curried coefficients that agree up to sign are shared. A multilinear map can use one curried coefficient in several entries of its kernel.
 _Avoid_: baking
 
 **Composition**:

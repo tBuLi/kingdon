@@ -171,13 +171,12 @@ class SymbolicPass:
     """
     What a symbolic pass of a function gives, see :func:`do_symbolic_pass`.
     :func:`do_compile_symbolic` lambdifies it into the code of an
-    operator, and :func:`do_compile_curried` factors it first, into the
-    code of a curried Map.
+    operator. Currying factors its expressions before compilation.
     """
     name: str  # The name of the function to generate.
     args: dict  # The symbols of each input multivector, by the name of its argument in that function.
     keys: tuple[int]
-    exprs: list
+    exprs: list | tuple
     mvtype: MultiVectorType
     res_layout: dict | None
     output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
@@ -247,8 +246,7 @@ def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None,
 def factor_out_coefficients(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
     """
     Factor :code:`exprs` into the part that needs :code:`symbols` and
-    the part that does not, which is how :func:`do_compile_curried`
-    factors the output of a Map when some of its arguments are curried.
+    the part that does not, separating the curried coefficients from the open arguments.
     :code:`symbols` are those of the open arguments, so the coefficients
     only depend on the curried ones.
 
@@ -323,20 +321,6 @@ def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list
     return entries
 
 
-@dataclass
-class CurriedCode:
-    """
-    The code of a curried Map in two parts, made by
-    :func:`do_compile_curried`, and what :func:`kernel_entries` needs to
-    read a kernel from it.
-    """
-    coefficients: CompiledExpression  # The curried coefficients from the values of the curried multivectors.
-    code: CompiledExpression  # The output from those coefficients followed by the values of the other multivectors.
-    exprs: list[RationalPolynomial]  # The output in terms of the symbols of the other multivectors and :attr:`names`.
-    names: list[str]  # The names of the coefficients.
-    symbols: list[list[str]]  # The symbols of each of the other multivectors.
-
-
 def open_output_index(output, curried):
     """Translate the destination index to the open argument list."""
     if output is None:
@@ -344,35 +328,6 @@ def open_output_index(output, curried):
     if output in curried:
         raise TypeError('Cannot curry the destination of an in-place operator.')
     return output - sum(i < output for i in curried)
-
-
-def do_compile_curried(symbolic_pass: SymbolicPass, algebra, curried: tuple[int, ...], lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CurriedCode:
-    """
-    Generate the code of a Map with the multivectors at the positions in
-    :code:`curried` curried, from the symbolic pass of its operator.
-    Like :func:`do_compile_symbolic`, except that
-    :func:`factor_out_coefficients` first factors the result: one
-    function calculates the curried coefficients from the curried
-    values, the other takes them and the open arguments. So currying a
-    new value only runs the first function, and compiles nothing.
-    """
-    lambdifier = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))
-    wrapper = wrapper or (lambda func: func)
-    output = open_output_index(symbolic_pass.output_mv_idx, curried)
-    held = {arg: values for i, (arg, values) in enumerate(symbolic_pass.args.items()) if i in curried}
-    remaining = {arg: values for i, (arg, values) in enumerate(symbolic_pass.args.items()) if i not in curried}
-    symbols = [[_rp_var_name(v) for v in flatten(values)] for values in remaining.values()]
-    prefix = 'K'
-    while any(_rp_var_name(v).startswith(prefix) for v in flatten(list(symbolic_pass.args.values()))):
-        prefix += '_'
-    coefficients, exprs = factor_out_coefficients(symbolic_pass.exprs, set().union(*symbols), prefix)
-    names = [f'{prefix}{i}' for i in range(len(coefficients))]
-    calculate = lambdifier(held, coefficients, funcname=f'{symbolic_pass.name}_coefficients', cse=algebra.cse)
-    # The generated function takes the coefficients before the open arguments.
-    options = {'output_mv_idx': output + 1} if output is not None else {}
-    func = lambdifier({prefix: [RationalPolynomial.fromname(name) for name in names], **remaining}, exprs, funcname=f'{symbolic_pass.name}_curried', cse=algebra.cse, **options)
-    return CurriedCode(CompiledExpression(algebra, (), calculate, None, wrapped_func=wrapper(calculate)),
-                   CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, output_mv_idx=output, wrapped_func=wrapper(func), values_asarray=values_asarray, simplify=True), exprs, names, symbols)
 
 
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
@@ -527,7 +482,7 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
         body_lines.append(f'    {cse_name}={poly_format(poly_args)}')
 
     # Emit denominator local variable if needed (avoids recomputing it per return component)
-    if denom_simplified is not None and sum(1 for e in exprs if e.denom != 1) > 1:
+    if denom_simplified is not None and sum(1 for e in flatten(exprs) if e.denom != 1) > 1:
         cse_names = {cse_name for cse_name, _ in cse_pairs}
         denom_var = '_d'
         while denom_var in cse_names:
@@ -624,7 +579,7 @@ def lambdify(
                     return _lambdify_poly_cse(args, exprs, funcname, cse_pairs, numer_simplified, denom_simplified,
                                               output_mv_idx=output_mv_idx)
 
-    tosympy = lambda x: [tosympy(v) for v in x] if isinstance(x, (list, tuple)) else x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
+    tosympy = lambda x: type(x)(tosympy(v) for v in x) if isinstance(x, (list, tuple)) else x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
     if cse_pairs is not None:
         args = {name: [tosympy(v) for v in values] for name, values in args.items()}
         cses = [(name, tosympy(Polynomial(poly_args))) for name, poly_args in cse_pairs]
@@ -632,8 +587,9 @@ def lambdify(
         denom_sym = tosympy(Polynomial(denom_simplified)) if denom_simplified is not None else None
         _exprs = [
             numer if (denom_sym is None or e.denom == 1) else numer / denom_sym
-            for e, numer in zip(exprs, numer_syms)
+            for e, numer in zip(flattened_exprs, numer_syms)
         ]
+        _exprs = unflatten(exprs, _exprs)
     else:
         args = {name: [tosympy(v) for v in values] for name, values in args.items()}
         _exprs = [tosympy(expr) for expr in exprs]
@@ -644,7 +600,7 @@ def lambdify(
         cses, _exprs = cse(_exprs, list=False)
 
     if not any(_exprs):
-        _exprs = ['0' for expr in _exprs]
+        _exprs = unflatten(_exprs, ('0' for _ in flatten(_exprs)))
 
     if printer is None:
         printer = LambdaPrinter(
@@ -802,6 +758,8 @@ class KingdonPrinter:
         unpack to.
         """
         def unpack_lhs(lvalues):
+            if not lvalues:
+                return "()"
             return '({},)'.format(', '.join(
                 unpack_lhs(val) if iterable(val) else val for val in lvalues))
 
