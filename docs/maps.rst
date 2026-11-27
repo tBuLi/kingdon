@@ -86,7 +86,7 @@ If the curried argument enters the operation non-linearly,
 currying has the benefit of making each call cheaper.
 For example, in the sandwich product :code:`R >> y`, the rotor :code:`R` enters two times.
 Kingdon calculates the parts of the calculation that use only :code:`R` one time, and uses them again in each call.
-These parts are the *curried coefficients*, :code:`K0` and :code:`K1` in the generated code:
+These parts are the *curried coefficients*, :code:`K_0` and :code:`K_1` in the generated code:
 
 ::
 
@@ -101,14 +101,14 @@ These parts are the *curried coefficients*, :code:`K0` and :code:`K1` in the gen
         """
         4 muls / 0 divs / 2 adds
         """
-        [K0, K1] = K
+        [[K_0, K_1]] = K
         [y1, y2] = B
-        return [K0*y2+K1*y1, K1*y2-K0*y1]
+        return [K_0*y2+K_1*y1, K_1*y2-K_0*y1]
     >>> print(alg.sw[R, y].func.__doc__.strip())
     9 muls / 0 divs / 3 adds
 
 Thus a call of :code:`rotation` does 4 multiplications, not 9, 
-because the values of :code:`K0` and :code:`K1` were precomputed and can be reused for every call to :code:`rotation`.
+because the values of :code:`K_0` and :code:`K_1` were precomputed and can be reused for every call to :code:`rotation`.
 The time that this saves depends on the inputs.
 For floats, the call itself takes most of the time, so the gain is small.
 For a batch of rotors, the gain is large.

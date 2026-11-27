@@ -152,12 +152,12 @@ Currying :code:`g = f(x)` does not write the values of :code:`x` into the genera
 Kingdon keeps :code:`x` symbolic instead.
 :func:`~kingdon.codegen.factor_out_coefficients` then divides the result of the symbolic pass into two functions:
 
-- The first function calculates the curried coefficients :code:`K0, K1, ...` from the values of :code:`x`.
+- The first function calculates the curried coefficients :code:`K_0, K_1, ...` from the values of :code:`x`.
 - The second function takes the curried coefficients and the open arguments, and calculates the output.
 
-The operator dict keeps one :class:`~kingdon.operator_dict.CurryingCache` for each combination of input types, blade keys and dynamically unrolled lengths.
-The currying cache holds the symbolic pass needed for currying and kernel extraction.
-The cache adds the two factored functions when a choice of curried arguments first needs them.
+The operator dict shares the symbolic pass for each combination of input types, blade keys and dynamically unrolled lengths.
+For each choice of curried positions it compiles both factors with the ordinary symbolic printer.
+The second factor takes the distinct curried coefficients as a shaped scalar, :code:`Scalar[n]`.
 Thus, :code:`f(x)` in a loop only calculates the curried coefficients, and compiles nothing.
 
 The kernel uses the same symbolic pass, for the whole layout of the declared types.

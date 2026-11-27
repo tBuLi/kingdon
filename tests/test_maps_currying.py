@@ -150,11 +150,26 @@ def test_two_curried_maps_with_the_same_keys_keep_their_own_values(alg, x, y):
 def test_currying_a_new_value_with_the_same_keys_compiles_nothing(alg, x, y, z):
     calls = []
     f = add_f(alg, calls)
+    f(x, y, z)
     f(x)(y, z)
+    assert f(x, Vector, Bivector).kernel is not None
+    assert len(calls) == 1
     names, compiled = set(alg.numspace), len(calls)
     f(sample(alg.vector))(y, z)
     assert set(alg.numspace) == names
     assert len(calls) == compiled
+
+
+@pytest.mark.parametrize('wrapped', [False, True], ids=['python', 'numba'])
+def test_empty_curried_coefficients_without_cse(wrapped):
+    alg = Algebra(2, cse=False, wrapper=pytest.importorskip('numba').njit if wrapped else None)
+
+    @alg.add_operator(symbolic=True)
+    def second(a, b):
+        return b
+
+    x, y = sample(alg.vector), sample(alg.vector)
+    assert same(second(x)(y), y)
 
 
 def test_remaining_arguments_of_a_curried_map_get_code_per_keys(alg, x, y):

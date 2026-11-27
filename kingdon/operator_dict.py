@@ -16,7 +16,7 @@ What a call :code:`f(*args)` does:
 3. The code of a curried Map comes from :func:`_curried_code`. It
    factors a symbolic pass of the function into the code of the curried
    coefficients and the code that takes them, and the
-   :class:`CurryingCache` of the operator keeps both, so currying a new
+   operator keeps both, so currying a new
    value compiles nothing.
 4. :attr:`Map.kernel` and :attr:`Map.outermorphism` read the same cache,
    for the whole layout of the declared types.
@@ -25,15 +25,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 from types import NoneType
-from dataclasses import dataclass, field, replace, InitVar
+from dataclasses import dataclass, field, replace
 from collections.abc import Mapping, Callable, Iterable
-from functools import wraps, cached_property, partial, reduce
+from functools import wraps, cache, cached_property, partial, reduce
 import inspect
 
 import numpy as np
 
 import kingdon.operators as ops
-from kingdon.codegen import CompiledExpression, CurriedCode, DirectExpression, SymbolicPass, compile_symbolic_pass, do_compile, do_compile_curried, kernel_entries, open_output_index, resolve_layout, do_symbolic_pass
+from sympy.utilities.iterables import flatten
+
+from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass, _rp_var_name,
+                             compile_symbolic_pass, do_compile, do_symbolic_pass, factor_out_coefficients,
+                             kernel_entries, open_output_index, resolve_layout)
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -107,21 +111,26 @@ def _unrolled_shape(hint, shape):
     return (shape[0],) if hint == (None,) else tuple(hint)
 
 
+def _shaped_symbols(algebra, name, hint, keys, symbolcls):
+    def symbols(prefix, axes):
+        if not axes:
+            return symbolcls(prefix)
+        return [symbols(f'{prefix}_{i}', axes[1:]) for i in range(axes[0])]
+
+    values = [symbols(name + algebra.bin2canon[key][1:], hint) for key in keys]
+    return hint.mvtype.fromkeysvalues(algebra, keys, values, raw=True)
+
+
 def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]]], shapes_in: tuple[tuple[int]], symbolcls) -> tuple[MultiVector]:
-    """
-    A multivector of symbols for each argument of an operator, on which
-    its function runs to generate its code or to curry it.
-    """
+    """Make symbolic arguments with their declared axes unrolled."""
     algebra = operator.algebra
 
     def symbolic_mv(name, hint, mvtype, keys, shape):
         lengths = _unrolled_shape(hint, shape)
-        # During codegen we need to ignore full_layout
         if not lengths:
             return mvtype.fromname(algebra, name, keys, symbolcls=symbolcls, full_layout=False)
-        if len(lengths) > 1 or lengths[0] == 0:  # One axis per length, as a kernel has.
-            symbols = lambda name, lengths: [symbols(f'{name}_{k}', lengths[1:]) for k in range(lengths[0])] if lengths else symbolcls(name)
-            return mvtype.fromkeysvalues(algebra, keys, [symbols(f'{name}{key}', lengths) for key in keys], raw=True)
+        if len(lengths) > 1 or lengths[0] == 0:
+            return _shaped_symbols(algebra, name, mvtype[lengths], keys, symbolcls)
         return stack([mvtype.fromname(algebra, f'{name}_{k}', keys, symbolcls=symbolcls, full_layout=False) for k in range(lengths[0])])
 
     return tuple(symbolic_mv(name, hint, mvtype, keys, shape) for (name, hint), (mvtype, keys), shape in zip(operator.codegen_input_types.items(), types_in, shapes_in))
@@ -131,10 +140,10 @@ def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     """
     The default :code:`code_generator` of an :class:`OperatorDict`:
     compile a symbolic pass of its function. This is the only one with
-    which a curried Map factors, see :class:`CurryingCache`.
+    which a curried Map factors.
     """
     if _factors_when_curried(operator):
-        symbolic_pass = _currying_cache_for(operator, types_in, shapes_in).symbolic_pass
+        symbolic_pass = operator.symbolic_pass(types_in, shapes_in)
     else:
         symbolic_pass = do_symbolic_pass(operator.codegen, *_symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls), name=operator.name)
     return compile_symbolic_pass(symbolic_pass, operator.algebra, **_codegen_options(operator))._replace(simplify=True)
@@ -201,7 +210,19 @@ class OperatorDict(Mapping):
     wrapper: Callable = field(default=None, repr=False)
     values_asarray: Callable = field(default=None, repr=False)
     code_generator: Callable = field(default=compile_symbolic, repr=False)
-    _currying_caches: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The :class:`CurryingCache` for each set of types and keys.
+    _passes: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _factors: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def symbolic_pass(self, types, shapes):
+        def generate():
+            mvs = _symbolic_mvs(self, types, shapes, RationalPolynomial.fromname)
+            return do_symbolic_pass(self.codegen, *mvs, name=self.name)
+
+        return _cached(self._passes, self._cache_key(types, shapes), generate)
+
+    def factors(self, types, shapes, positions):
+        key = self._cache_key(types, shapes), positions
+        return _cached(self._factors, key, lambda: _factor_code(self, types, shapes, positions))
 
     def __post_init__(self):
          # If the user forces a different codegen settings for this operator then give them what they want.
@@ -298,56 +319,43 @@ def _code_for(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression
 
 def _factors_when_curried(operator: OperatorDict) -> bool:
     """
-    Whether currying factors the symbolic result of an operator, see
-    :class:`CurryingCache`. Otherwise it is a partial application, which
+    Whether currying factors the symbolic result of an operator. Otherwise it is a partial application, which
     only remembers the value.
     """
     return operator.code_generator is compile_symbolic and operator.codegen_symbolcls == RationalPolynomial.fromname
 
 
-@dataclass
-class CurryingCache:
-    """
-    The symbolic pass of the function of an operator on kingdon's own
-    symbols, for one set of types and keys, with the code that currying
-    makes from it. Every way to curry these types and their kernel come
-    from this one pass, whatever the :code:`code_generator` of the
-    operator is. The operator keeps one per set of types and keys, so a
-    curried Map only calculates its coefficients, and currying a new
-    value compiles nothing.
-    """
-    operator: OperatorDict
-    types: tuple
-    shapes: InitVar[tuple]
-    symbolic_pass: SymbolicPass = field(init=False)
-    factors: dict = field(default_factory=dict, init=False)  # The :class:`~kingdon.codegen.CurriedCode` for each set of curried positions.
-    entries: dict = field(default_factory=dict, init=False)  # The kernel entries for each set of curried positions.
+def _factor_code(operator, types, shapes, positions):
+    """Compile the two factors using the output layout of the original symbolic pass."""
+    source = operator.symbolic_pass(types, shapes)
+    held = {arg: v for i, (arg, v) in enumerate(source.args.items()) if i in positions}
+    remaining = {arg: v for i, (arg, v) in enumerate(source.args.items()) if i not in positions}
+    symbols = [[_rp_var_name(v) for v in flatten(values)] for values in remaining.values()]
+    name = 'K'
+    while name in remaining or any(_rp_var_name(v).startswith(name) for v in flatten(list(source.args.values()))):
+        name += '_'
+    coefficients, exprs = factor_out_coefficients(source.exprs, set().union(*symbols), name + '_')
+    k = _shaped_symbols(operator.algebra, name, Scalar[len(coefficients)], (0,), RationalPolynomial.fromname)
+    output = open_output_index(source.output_mv_idx, positions)
+    # Tuples keep heterogeneous coefficients and an empty Scalar[0] usable by numerical wrappers.
+    calculate = SymbolicPass(source.name + '_coefficients', held, (0,), (tuple(coefficients),), Scalar, None, None)
+    apply = replace(source, name=source.name + '_curried', args={name: k.values(), **remaining},
+                    exprs=exprs, output_mv_idx=None if output is None else output + 1)
 
-    def __post_init__(self, shapes):
-        self.symbolic_pass = do_symbolic_pass(self.operator.codegen, *_symbolic_mvs(self.operator, self.types, shapes, RationalPolynomial.fromname), name=self.operator.name)
+    @cache
+    def entries():
+        algebra = operator.algebra
+        inputs = [t for i, t in enumerate(types) if i not in positions]
+        axes = [{symbol: _layout_keys(algebra, mvtype).index(key) for symbol, key in zip(names, keys)}
+                for names, (mvtype, keys) in zip(symbols, inputs)]
+        fixed = [next(((i, v) for i, v in enumerate(algebra._type_layouts.get(mvtype, {}).values()) if v != ...), None)
+                 for mvtype, _ in inputs]
+        return kernel_entries(exprs, [_rp_var_name(v) for v in flatten(k.values())], axes, fixed)
 
-    def factor(self, positions: tuple[int, ...]) -> CurriedCode:
-        """
-        The code that calculates the curried coefficients of the
-        arguments at :code:`positions`, and the code that takes them.
-        """
-        return _cached(self.factors, positions, lambda: do_compile_curried(self.symbolic_pass, self.operator.algebra, positions, **_codegen_options(self.operator)))
-
-    def kernel_entries(self, positions: tuple[int, ...]) -> dict | None:
-        """
-        The entries of the kernel on the arguments that are not at
-        :code:`positions`, see :func:`~kingdon.codegen.kernel_entries`.
-        They follow the whole layout of a type, so the pass has to be
-        for the keys of that layout.
-        """
-        def entries():
-            factors, algebra = self.factor(positions), self.operator.algebra
-            types = [t for i, t in enumerate(self.types) if i not in positions]
-            axes = [{symbol: _layout_keys(algebra, mvtype).index(key) for symbol, key in zip(symbols, keys)} for symbols, (mvtype, keys) in zip(factors.symbols, types)]
-            fixed = [next(((i, v) for i, v in enumerate(algebra._type_layouts.get(mvtype, {}).values()) if v != ...), None) for mvtype, _ in types]
-            return kernel_entries(factors.exprs, factors.names, axes, fixed)
-
-        return _cached(self.entries, positions, entries)
+    options = _codegen_options(operator)
+    return (compile_symbolic_pass(calculate, operator.algebra, **options),
+            compile_symbolic_pass(apply, operator.algebra, **options)._replace(output_mv_idx=output, simplify=True),
+            entries)
 
 
 @dataclass(eq=False)
@@ -472,10 +480,10 @@ class Map:
             for such a type this means multilinear in homogeneous
             coordinates.
         """
-        factors, entries = _kernel_factors_and_entries(self)
+        calculate, code, entries = _kernel_factors_and_entries(self)
         curried = [arg for arg in self.arguments if isinstance(arg, MultiVector)]
-        calculate = factors.coefficients.func if any(mv.issymbolic for mv in curried) else factors.coefficients.wrapped_func
-        coefficients = calculate(*(mv.values() for mv in curried))
+        calculate = calculate.func if any(mv.issymbolic for mv in curried) else calculate.wrapped_func
+        coefficients, = calculate(*(mv.values() for mv in curried))
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
         batch = _batch_shape(self)
@@ -487,7 +495,7 @@ class Map:
                 np.empty(0, dtype=int),
             )
             zero = zero + template[:0].reshape((0, *batch)).sum(axis=0)
-        mvtype, out = factors.code.mvtype, {key: i for i, key in enumerate(factors.code.keys_out)}
+        mvtype, out = code.mvtype, {key: i for i, key in enumerate(code.keys_out)}
 
         def axis(position, lengths):
             if lengths:
@@ -496,7 +504,7 @@ class Map:
             return zero + (number if i is None else number * coefficients[i])
 
         lengths = [len(_layout_keys(self.algebra, mvtype)) for mvtype in self.arguments if isinstance(mvtype, MultiVectorType)]
-        keys = mvtype.sanitize_keys_grades(self.algebra, full_layout=False) if mvtype in self.algebra._type_layouts else factors.code.keys_out
+        keys = mvtype.sanitize_keys_grades(self.algebra, full_layout=False) if mvtype in self.algebra._type_layouts else code.keys_out
         return mvtype.fromkeysvalues(self.algebra, keys, [axis((out.get(key),), lengths) for key in keys], values_asarray=self.operator.values_asarray)
 
     @property
@@ -548,14 +556,6 @@ def _with_curried(f: Map, given, of=lambda mv: mv) -> tuple:
     return tuple(next(given) if isinstance(a, MultiVectorType) else of(a) for a in f.arguments)
 
 
-def _currying_cache_for(operator: OperatorDict, types, shapes) -> CurryingCache:
-    """
-    Return the operator’s shared :class:`CurryingCache` for the types and keys
-    of all arguments, including curried ones, and their unrolled dimensions.
-    """
-    return _cached(operator._currying_caches, operator._cache_key(types, shapes), lambda: CurryingCache(operator, types, shapes))
-
-
 def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
     """
     The :code:`code_generator` of a curried Map: its code for these
@@ -570,9 +570,8 @@ def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
     # Symbolic coefficients bypass the numerical wrapper, just as symbolic open arguments do.
     func_name = 'func' if any(mv.issymbolic for mv in curried.values()) else 'wrapped_func'
     if _factors_when_curried(f.operator):
-        factors = _currying_cache_for(f.operator, types, shapes).factor(tuple(curried))
-        code = factors.code
-        coefficients = getattr(factors.coefficients, func_name)(*(mv.values() for mv in curried.values()))
+        calculate, code, _ = f.operator.factors(types, shapes, tuple(curried))
+        coefficients = getattr(calculate, func_name)(*(mv.values() for mv in curried.values()))
         held = lambda func: partial(func, coefficients)
     else:
         code = _code_for(f.operator, types, shapes)
@@ -731,21 +730,21 @@ def _code_for_declared_types(f: Map) -> CompiledExpression:
     inputs = _declared_inputs(f)
     if _factors_when_curried(f.operator) and f.arity < len(f.arguments):
         positions = tuple(i for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector))
-        return _currying_cache_for(f.operator, *inputs).factor(positions).code
+        return f.operator.factors(*inputs, positions)[1]
     return _code_for(f.operator, *inputs)
 
 
-def _kernel_factors_and_entries(f: Map) -> tuple[CurriedCode, dict]:
+def _kernel_factors_and_entries(f: Map):
     """
     For :attr:`Map.kernel`: the factors for the whole layout of the
     declared types of the open arguments, fixed components included, and
     the entries of the kernel that they give.
     """
-    cache = _currying_cache_for(f.operator, *_declared_inputs(f))
     positions = tuple(i for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector))
-    if (entries := cache.kernel_entries(positions)) is None:
+    calculate, code, kernel = f.operator.factors(*_declared_inputs(f), positions)
+    if (entries := kernel()) is None:
         raise TypeError(f'{f!r} is not multilinear, so it has no kernel.')
-    return cache.factor(positions), entries
+    return calculate, code, entries
 
 
 def _batch_shape(f: Map) -> tuple[int]:
