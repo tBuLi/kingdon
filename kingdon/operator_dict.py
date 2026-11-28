@@ -36,10 +36,10 @@ import kingdon.operators as ops
 from sympy.utilities.iterables import flatten
 
 from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass, _rp_var_name,
-                             compile_symbolic_pass, do_compile, do_symbolic_pass, factor_out_coefficients,
+                             compile_symbolic_pass, do_compile, do_symbolic_pass,
                              kernel_entries, open_output_index, resolve_layout)
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
-from kingdon.polynomial import RationalPolynomial
+from kingdon.polynomial import RationalPolynomial, extract_coefficients
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
@@ -334,7 +334,7 @@ def _factor_code(operator, types, shapes, positions):
     name = 'K'
     while name in remaining or any(_rp_var_name(v).startswith(name) for v in flatten(list(source.args.values()))):
         name += '_'
-    coefficients, exprs = factor_out_coefficients(source.exprs, set().union(*symbols), name + '_')
+    coefficients, exprs = extract_coefficients(source.exprs, set().union(*symbols), name + '_')
     k = _shaped_symbols(operator.algebra, name, Scalar[len(coefficients)], (0,), RationalPolynomial.fromname)
     output = open_output_index(source.output_mv_idx, positions)
     # Tuples keep heterogeneous coefficients and an empty Scalar[0] usable by numerical wrappers.

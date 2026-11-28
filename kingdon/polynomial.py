@@ -2,6 +2,7 @@
 import itertools
 import math
 from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping
 from fractions import Fraction
 
 from sympy import Mul, Add, Symbol
@@ -648,13 +649,36 @@ class Polynomial:
             return bool(self.args[0][0])
         return bool(self.args)
 
-    def collect(self, symbols) -> dict[tuple, "Polynomial"]:
-        """ This polynomial as :code:`{monomial in symbols: coefficient}`, in which each coefficient is a polynomial in the other symbols. """
+    def collect(self, symbols: Collection[str]) -> dict[tuple[str, ...], "Polynomial"]:
+        """Group terms by their monomial in the chosen symbol names.
+
+        Write the polynomial as a sum of products c_m * m, where m uses
+        only the chosen symbols and c_m is a polynomial in the remaining
+        symbols. Return a dict mapping each tuple of factors of m to c_m.
+        Repeated names encode powers and the empty tuple denotes 1.
+
+        For example, collecting a*x**2 + b*x**2 + c in {'x'} gives
+        keys ('x', 'x') and (), with Polynomial values a + b and c.
+        """
         collected = {}
         for coeff, *factors in self.args:
             monomial = tuple(f for f in factors if f in symbols)
             collected[monomial] = collected.get(monomial, 0) + self.__class__([[coeff, *(f for f in factors if f not in symbols)]])
         return collected
+
+    def extract_coefficients(self, symbols: Collection[str],
+                             name_for: Callable[["RationalPolynomial"], "Polynomial"]) -> "Polynomial":
+        """Return this polynomial with symbolic coefficients replaced by names.
+
+        For each term c_m * m from collect(symbols), keep numeric c_m
+        inline. For symbolic c_m, call name_for(RationalPolynomial(c_m))
+        and use the Polynomial it returns as the coefficient of m.
+        Substituting each name's value recovers the original polynomial.
+
+        For example, if name_for represents a + b by K0, extracting in
+        {'x', 'y'} rewrites a*x + b*x + 2*y as K0*x + 2*y.
+        """
+        return _replace_coefficients(self.collect(symbols), name_for)
 
     def diff(self, var):
         """Differentiate with respect to var (string or Polynomial.fromname(string))."""
@@ -817,6 +841,27 @@ class RationalPolynomial:
         """ Return a sympy version of this Polynomial. """
         return self.numer.tosympy() / self.denom.tosympy()
 
+    def extract_coefficients(self, symbols: Collection[str],
+                             name_for: Callable[["RationalPolynomial"], "Polynomial"]) -> "RationalPolynomial":
+        """Return a ratio with coefficients named as in Polynomial.extract_coefficients.
+
+        If the denominator d is independent of the chosen symbols, write
+        the ratio as a sum of (c_m / d) * m. A nonunit d is included in
+        every nonzero coefficient passed to name_for, and the returned
+        RationalPolynomial has denominator 1. For example, extracting in
+        {'x'} from (a*x + b)/d names a/d and b/d.
+
+        If d depends on a chosen symbol, rewrite numerator and denominator
+        separately and return their ratio, using the same callback for both.
+        For example, extracting in {'x'} from (a*x + 1)/(x + a) with a
+        named K0 gives (K0*x + 1)/(x + K0).
+        """
+        denominator = self.denom.collect(symbols)
+        if denominator.keys() <= {()}:
+            return RationalPolynomial(_replace_coefficients(self.numer.collect(symbols), name_for, self.denom))
+        return RationalPolynomial(self.numer.extract_coefficients(symbols, name_for),
+                                  _replace_coefficients(denominator, name_for))
+
     def diff(self, var):
         """Differentiate with respect to var (string or Polynomial.fromname(string))."""
         f, g = self.numer, self.denom
@@ -830,3 +875,43 @@ class RationalPolynomial:
 
     def __bool__(self):
         return self.numer.__bool__()
+
+
+def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
+                          name_for: Callable[[RationalPolynomial], Polynomial],
+                          denom: Polynomial = Polynomial(1)) -> Polynomial:
+    result = Polynomial([])
+    for monomial, coefficient in collected.items():
+        if coefficient and (denom != 1 or any(len(term) > 1 for term in coefficient.args)):
+            coefficient = name_for(RationalPolynomial(coefficient, denom))
+        result += coefficient * Polynomial([[1, *monomial]])
+    return result
+
+
+def extract_coefficients(
+    exprs: Iterable[RationalPolynomial | Polynomial | int | float | Fraction | str | list | tuple],
+    symbols: Collection[str],
+    prefix: str,
+) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
+    """Rewrite expressions in the chosen symbols using one shared set of coefficient names.
+
+    Return (coefficients, rewritten) in input traversal order. Substituting
+    coefficients[i] for the symbol prefix + str(i) in each rewritten ratio
+    recovers the corresponding input. Opposite coefficients share a name
+    with opposite signs. The caller supplies a prefix that keeps these
+    names distinct from the input symbols.
+    """
+    names: dict[RationalPolynomial, str] = {}
+
+    def name_for(coefficient: RationalPolynomial) -> Polynomial:
+        sign = -1 if coefficient.numer.args[0][0] < 0 else 1
+        key = -coefficient if sign < 0 else coefficient
+        name = names.setdefault(key, f'{prefix}{len(names)}')
+        return Polynomial([[sign, name]])
+
+    rewritten = []
+    for expr in exprs:
+        if not isinstance(expr, RationalPolynomial):
+            expr = RationalPolynomial(Polynomial(expr))
+        rewritten.append(expr.extract_coefficients(symbols, name_for))
+    return list(names), rewritten
