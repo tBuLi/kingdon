@@ -171,7 +171,7 @@ class SymbolicPass:
     """
     What a symbolic pass of a function gives, see :func:`do_symbolic_pass`.
     :func:`do_compile_symbolic` lambdifies it into the code of an
-    operator. Currying factors its expressions before compilation.
+    operator. Currying extracts coefficients from its expressions before compilation.
     """
     name: str  # The name of the function to generate.
     args: dict  # The symbols of each input multivector, by the name of its argument in that function.
@@ -243,43 +243,10 @@ def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None,
     return CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
 
 
-def factor_out_coefficients(exprs: list[RationalPolynomial], symbols: set[str], prefix: str) -> tuple[list[RationalPolynomial], list[RationalPolynomial]]:
-    """
-    Factor :code:`exprs` into the part that needs :code:`symbols` and
-    the part that does not, separating the curried coefficients from the open arguments.
-    :code:`symbols` are those of the open arguments, so the coefficients
-    only depend on the curried ones.
-
-    Every expression is collected by its monomials in :code:`symbols`, and the coefficient of each monomial, which holds all other symbols, gets a name: :code:`{prefix}0`, :code:`{prefix}1`, ...
-    Coefficients that are equal up to sign share a name, and a denominator without :code:`symbols` is divided out in the coefficients.
-
-    :return: the coefficients, and :code:`exprs` in terms of :code:`symbols` and the names of the coefficients.
-    """
-    names = {}
-
-    def factor(poly: Polynomial, denom=Polynomial(1)) -> Polynomial:
-        factored = Polynomial([])
-        for monomial, coefficient in poly.collect(symbols).items():
-            if coefficient and (denom != 1 or any(len(term) > 1 for term in coefficient.args)):
-                sign = -1 if coefficient.args[0][0] < 0 else 1
-                name = names.setdefault(RationalPolynomial(coefficient * sign, denom), f'{prefix}{len(names)}')
-                coefficient = Polynomial([[sign, name]])
-            factored = factored + coefficient * Polynomial([[1, *monomial]])
-        return factored
-
-    def factored(expr: RationalPolynomial) -> RationalPolynomial:
-        if expr.denom.collect(symbols).keys() <= {()}:
-            return RationalPolynomial(factor(expr.numer, expr.denom))
-        return RationalPolynomial(factor(expr.numer), factor(expr.denom))
-
-    exprs = [factored(expr if isinstance(expr, RationalPolynomial) else RationalPolynomial(Polynomial(expr))) for expr in exprs]
-    return list(names), exprs
-
-
 def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:
     """
     The entries of the kernel of the multilinear map that :code:`exprs`
-    are once :func:`factor_out_coefficients` has factored them, or
+    represent after coefficient extraction, or
     :code:`None` if they are not multilinear in their inputs.
 
     This is how :attr:`~kingdon.operator_dict.Map.kernel` finds where

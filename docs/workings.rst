@@ -150,7 +150,8 @@ Currying :code:`g = f(x)` does not write the values of :code:`x` into the genera
 - Each new :code:`x` would need a new compile.
 
 Kingdon keeps :code:`x` symbolic instead.
-:func:`~kingdon.codegen.factor_out_coefficients` then divides the result of the symbolic pass into two functions:
+:func:`~kingdon.polynomial.extract_coefficients` names the coefficients that depend only on the held arguments.
+The operator uses those coefficients and the rewritten expressions to build two functions.
 
 - The first function calculates the curried coefficients :code:`K_0, K_1, ...` from the values of :code:`x`.
 - The second function takes the curried coefficients and the open arguments, and calculates the output.
