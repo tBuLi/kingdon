@@ -234,11 +234,19 @@ For example, :code:`alg.sw.kernel` raises a :class:`TypeError` since it is not m
     Bireflection[(2, 2)]
     >>> print(m.kernel[0, 1])
     1 𝐞₁₂
-    >>> np.round(alg.sw(alg.bireflection([0.6, 0.8]), Vector).kernel.values(), 2)
+
+Here :code:`kernel[i, j]` is the Map on the :code:`i`-th and the :code:`j`-th basis blade of the layouts of its inputs.
+
+To get a rotation matrix, fix a unit rotor in the sandwich product and take the kernel on vectors.
+Each column gives the image of one basis vector.
+
+::
+
+    >>> rotor = alg.bireflection([0.6, 0.8])
+    >>> np.round(alg.sw(rotor, Vector).kernel.values(), 2)
     array([[-0.28,  0.96],
            [-0.96, -0.28]])
 
-Here :code:`kernel[i, j]` is the Map on the :code:`i`-th and the :code:`j`-th basis blade of the layouts of its inputs.
 The entries of a kernel are the curried coefficients of the Map, so they are numbers, arrays or symbols as the curried arguments are, and an integer stays an integer.
 Like every multivector, a kernel holds its values in the container that :code:`values_asarray` of the algebra makes, which is a nested list by default.
 With :code:`Algebra(2, values_asarray=np.asarray)` the values of a kernel are one array, which you can give to other linear algebra code.
