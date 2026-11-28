@@ -427,6 +427,17 @@ class Map:
         return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.operator.codegen_input_types.values())
 
     @cached_property
+    def _curried_arguments(self) -> dict[int, MultiVector]:
+        """The values of this Map’s curried arguments, keyed by their positions in the original operator."""
+        return {i: arg for i, arg in enumerate(self.arguments) if isinstance(arg, MultiVector)}
+
+    def _calculate_coefficients(self, code):
+        """Calculate the coefficients of this Map in its open arguments from the values of its curried arguments."""
+        curried = self._curried_arguments.values()
+        calculate = code.func if any(mv.issymbolic for mv in curried) else code.wrapped_func
+        return calculate(*(mv.values() for mv in curried))
+
+    @cached_property
     def arity(self) -> int:
         """ The number of open arguments. """
         return sum(isinstance(arg, MultiVectorType) for arg in self.arguments)
@@ -481,9 +492,7 @@ class Map:
             coordinates.
         """
         calculate, code, entries = _kernel_factors_and_entries(self)
-        curried = [arg for arg in self.arguments if isinstance(arg, MultiVector)]
-        calculate = calculate.func if any(mv.issymbolic for mv in curried) else calculate.wrapped_func
-        coefficients, = calculate(*(mv.values() for mv in curried))
+        coefficients, = self._calculate_coefficients(calculate)
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
         batch = _batch_shape(self)
@@ -491,7 +500,7 @@ class Map:
             # An empty slice can take any batch shape, even when all its argument's
             # coefficients were discarded. Its sum does not read their values.
             template = zero if getattr(zero, 'shape', ()) else next(
-                (c for mv in curried for c in mv.values() if getattr(c, 'shape', ())),
+                (c for mv in self._curried_arguments.values() for c in mv.values() if getattr(c, 'shape', ())),
                 np.empty(0, dtype=int),
             )
             zero = zero + template[:0].reshape((0, *batch)).sum(axis=0)
@@ -566,20 +575,18 @@ def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
     """
     types = _with_curried(f, types_in, lambda mv: (type(mv), mv.keys()))
     shapes = _with_curried(f, shapes_in, lambda mv: mv.shape)
-    curried = {i: arg for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector)}
-    # Symbolic coefficients bypass the numerical wrapper, just as symbolic open arguments do.
-    func_name = 'func' if any(mv.issymbolic for mv in curried.values()) else 'wrapped_func'
     if _factors_when_curried(f.operator):
-        calculate, code, _ = f.operator.factors(types, shapes, tuple(curried))
-        coefficients = getattr(calculate, func_name)(*(mv.values() for mv in curried.values()))
+        calculate, code, _ = f.operator.factors(types, shapes, tuple(f._curried_arguments))
+        coefficients = f._calculate_coefficients(calculate)
         held = lambda func: partial(func, coefficients)
     else:
         code = _code_for(f.operator, types, shapes)
         if code.output_mv_idx is not None:
-            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, curried))
+            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, f._curried_arguments))
         of = (lambda mv: mv) if isinstance(code, DirectExpression) else (lambda mv: mv.values())
         held = lambda func: lambda *given: func(*_with_curried(f, given, of))
-    return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(getattr(code, func_name)))
+    wrapped = code.func if any(mv.issymbolic for mv in f._curried_arguments.values()) else code.wrapped_func
+    return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(wrapped))
 
 
 @resolve_and_expand
@@ -729,8 +736,7 @@ def _code_for_declared_types(f: Map) -> CompiledExpression:
     """ The code for the whole layout of the declared types, which says what a Map returns. No curried coefficients are calculated for it. """
     inputs = _declared_inputs(f)
     if _factors_when_curried(f.operator) and f.arity < len(f.arguments):
-        positions = tuple(i for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector))
-        return f.operator.factors(*inputs, positions)[1]
+        return f.operator.factors(*inputs, tuple(f._curried_arguments))[1]
     return _code_for(f.operator, *inputs)
 
 
@@ -740,8 +746,7 @@ def _kernel_factors_and_entries(f: Map):
     declared types of the open arguments, fixed components included, and
     the entries of the kernel that they give.
     """
-    positions = tuple(i for i, arg in enumerate(f.arguments) if isinstance(arg, MultiVector))
-    calculate, code, kernel = f.operator.factors(*_declared_inputs(f), positions)
+    calculate, code, kernel = f.operator.factors(*_declared_inputs(f), tuple(f._curried_arguments))
     if (entries := kernel()) is None:
         raise TypeError(f'{f!r} is not multilinear, so it has no kernel.')
     return calculate, code, entries
@@ -751,7 +756,7 @@ def _batch_shape(f: Map) -> tuple[int]:
     """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
     # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
     axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator.codegen_input_types.values()]
-    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in enumerate(f.arguments) if isinstance(mv, MultiVector)))
+    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in f._curried_arguments.items()))
 
 
 def _map_of_function(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> Map:
