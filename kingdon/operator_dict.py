@@ -284,18 +284,6 @@ class OperatorDict(Mapping):
                 for name, p in _resolved_signature(self.codegen).parameters.items() if p.default is p.empty}
 
 
-class UnaryOperatorDict(OperatorDict):
-    """
-    The OperatorDict of a unary operator of the algebra, which takes a
-    multivector where an OperatorDict takes a tuple of them.
-    """
-    def __contains__(self, mv: MultiVector):
-        return super().__contains__((mv,))
-
-    def __getitem__(self, mv: MultiVector):
-        return super().__getitem__((mv,))
-
-
 def _code_for(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
     """
     The code of an operator for these types and keys, made by its
@@ -456,7 +444,7 @@ class Map:
         return codes
 
     def __getitem__(self, mvs) -> CompiledExpression:
-        return self.codes[mvs]
+        return self.codes[mvs if isinstance(mvs, tuple) else (mvs,)]
 
     def __repr__(self):
         output = _resolved_signature(self.operator.codegen).return_annotation
