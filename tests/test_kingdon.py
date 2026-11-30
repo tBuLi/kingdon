@@ -448,7 +448,9 @@ def test_sw_full_layout(alg):
     """ Sandwiching with odd and even versors should agree with the same algebra without full_layout. """
     def sandwiches(A):
         l, m, p = A.vector([1, 2, 3]), A.vector([3, -1, 2]), A.vector([2, 1, 1]).dual()
-        return l >> p, (l * m) >> p
+        R = l * m
+        assert (p << R) == ((~R) >> p)
+        return l >> p, R >> p
     for res, expected in zip(sandwiches(alg), sandwiches(replace(alg, full_layout=False))):
         assert np.allclose(res.asfullmv().values(), expected.asfullmv().values())
 

@@ -40,6 +40,10 @@
      - :math:`(-1)^{\text{grade}(b) \text{grade}(a)} b a \widetilde{b}`
      - :code:`b >> a`
      - :code:`b.sw(a)`
+   * - Conjugate :code:`a` by the reverse of :code:`b` with :math:`\widetilde{b}b = 1`
+     - :math:`(-1)^{\text{grade}(b) \text{grade}(a)} \widetilde{b} a b`
+     - :code:`a << b`
+     - :code:`(~b).sw(a)`
    * - Project :code:`a` onto :code:`b` with :math:`\widetilde{b}b = 1`
      - :math:`(a \cdot b) \widetilde{b}`
      - :code:`a @ b`

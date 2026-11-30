@@ -729,6 +729,17 @@ class MultiVector(metaclass=MultiVectorType):
     def __rrshift__(self, other):
         return self.algebra.sw(other, self)
 
+    def __lshift__(self, other):
+        """Apply the inverse action of a normalized versor ``R`` to ``x``.
+
+        ``x << R`` is equivalent to ``(~R) >> x``. See :meth:`sw` (``>>``)
+        for the normalization requirement and grade-dependent sign convention.
+        """
+        return self.algebra.sw(self.algebra.reverse(other), self)
+
+    def __rlshift__(self, other):
+        return self.algebra.sw(self.algebra.reverse(self), other)
+
     def proj(self, other):
         """
         Project :code:`x := self` onto :code:`y := other`: :code:`x @ y = (x | y) * ~y`.
