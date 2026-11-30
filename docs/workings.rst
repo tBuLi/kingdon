@@ -133,7 +133,6 @@ There are three code generators:
    :nosignatures:
 
    OperatorDict
-   UnaryOperatorDict
    compile_symbolic
    compile_recorded
    call_directly

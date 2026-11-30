@@ -96,7 +96,7 @@ These parts are the *curried coefficients*, :code:`K_0` and :code:`K_1` in the g
     >>> rotation = alg.sw(R)
     >>> rotation
     sw(<curried Bireflection>, MultiVector)
-    >>> print(inspect.getsource(rotation[y,].func.__wrapped__))
+    >>> print(inspect.getsource(rotation[y].func.__wrapped__))
     def sw_9_x_6_curried(K, B):
         """
         4 muls / 0 divs / 2 adds

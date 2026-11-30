@@ -3,7 +3,7 @@ import itertools
 
 from sympy import symbols, Symbol
 
-from kingdon.operator_dict import OperatorDict, UnaryOperatorDict
+from kingdon.operator_dict import OperatorDict
 import kingdon.operators as ops
 from kingdon.polynomial import RationalPolynomial
 from kingdon import Algebra, MultiVector, Scalar, stack
@@ -42,12 +42,6 @@ def test_operator_dict():
     gp(x, y)
     assert len(gp) == 1  # size of gp has grown by one
     assert (x, y) in gp
-
-    inv = UnaryOperatorDict('inv', codegen=ops.inv, algebra=alg)
-    assert len(inv) == 0
-    inv(x)
-    assert len(inv) == 1
-    assert x in inv
 
 
 @pytest.mark.parametrize('codegen_symbolcls', [RationalPolynomial.fromname, Symbol, None], ids=['RationalPolynomial', 'Symbol', 'Numerical'])

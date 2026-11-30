@@ -17,7 +17,7 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import Map, OperatorDict, UnaryOperatorDict, call_directly, compile_recorded, _evaluation_map
+from kingdon.operator_dict import Map, OperatorDict, call_directly, compile_recorded, _evaluation_map
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -92,7 +92,7 @@ class Algebra:
 
     # Clever dictionaries that cache previously symbolically optimized lambda functions between elements.
     gp: Map = operation_field(metadata={'codegen': ops.gp,})  # geometric product
-    square: Map = operation_field(metadata={'codegen': ops.square, 'unary': True})
+    square: Map = operation_field(metadata={'codegen': ops.square})
     sw: Map = operation_field(metadata={'codegen': ops.sw})  # conjugation
     cp: Map = operation_field(metadata={'codegen': ops.cp,})  # commutator product
     acp: Map = operation_field(metadata={'codegen': ops.acp,})  # anti-commutator product
@@ -107,21 +107,21 @@ class Algebra:
     sub: Map = operation_field(metadata={'codegen': ops.sub})  # sub
     div: Map = operation_field(metadata={'codegen': ops.div})  # division
     # Unary operators
-    inv: Map = operation_field(metadata={'codegen': ops.inv, 'unary': True})  # inverse
-    neg: Map = operation_field(metadata={'codegen': ops.neg, 'unary': True})  # negate
-    reverse: Map = operation_field(metadata={'codegen': ops.reverse, 'unary': True})  # reverse
-    involute: Map = operation_field(metadata={'codegen': ops.involute, 'unary': True})  # grade involution
-    conjugate: Map = operation_field(metadata={'codegen': ops.conjugate, 'unary': True})  # clifford conjugate
-    sqrt: Map = operation_field(metadata={'codegen': ops.sqrt, 'unary': True})  # Square root
-    polarity: Map = operation_field(metadata={'codegen': ops.polarity, 'unary': True})
-    unpolarity: Map = operation_field(metadata={'codegen': ops.unpolarity, 'unary': True})
-    hodge: Map = operation_field(metadata={'codegen': ops.hodge, 'unary': True})
-    unhodge: Map = operation_field(metadata={'codegen': ops.unhodge, 'unary': True})
-    normsq: Map = operation_field(metadata={'codegen': ops.normsq, 'unary': True})  # norm squared
-    outerexp: Map = operation_field(metadata={'codegen': ops.outerexp, 'unary': True})
-    outersin: Map = operation_field(metadata={'codegen': ops.outersin, 'unary': True})
-    outercos: Map = operation_field(metadata={'codegen': ops.outercos, 'unary': True})
-    outertan: Map = operation_field(metadata={'codegen': ops.outertan, 'unary': True})
+    inv: Map = operation_field(metadata={'codegen': ops.inv})  # inverse
+    neg: Map = operation_field(metadata={'codegen': ops.neg})  # negate
+    reverse: Map = operation_field(metadata={'codegen': ops.reverse})  # reverse
+    involute: Map = operation_field(metadata={'codegen': ops.involute})  # grade involution
+    conjugate: Map = operation_field(metadata={'codegen': ops.conjugate})  # clifford conjugate
+    sqrt: Map = operation_field(metadata={'codegen': ops.sqrt})  # Square root
+    polarity: Map = operation_field(metadata={'codegen': ops.polarity})
+    unpolarity: Map = operation_field(metadata={'codegen': ops.unpolarity})
+    hodge: Map = operation_field(metadata={'codegen': ops.hodge})
+    unhodge: Map = operation_field(metadata={'codegen': ops.unhodge})
+    normsq: Map = operation_field(metadata={'codegen': ops.normsq})  # norm squared
+    outerexp: Map = operation_field(metadata={'codegen': ops.outerexp})
+    outersin: Map = operation_field(metadata={'codegen': ops.outersin})
+    outercos: Map = operation_field(metadata={'codegen': ops.outercos})
+    outertan: Map = operation_field(metadata={'codegen': ops.outertan})
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are Maps. Should be extended using Algebra.add_operator
     numspace: dict = field(default_factory=dict, repr=False, compare=False)  # Namespace for numerical functions
     _evaluation_maps: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation maps, one per output and input types, see :meth:`_evaluation_map`.
@@ -228,8 +228,7 @@ class Algebra:
         self.registry = {}
         for f in fields(self):
             if 'codegen' in f.metadata:
-                cls = UnaryOperatorDict if f.metadata.get('unary') else OperatorDict
-                op_dict = cls(name=f.name, algebra=self, codegen=f.metadata['codegen'], **code_generator)
+                op_dict = OperatorDict(name=f.name, algebra=self, codegen=f.metadata['codegen'], **code_generator)
                 op = Map(op_dict, accepts_maps=hasattr(Map, f.name))
                 self.registry[f.name] = op
                 setattr(self, f.name, op)

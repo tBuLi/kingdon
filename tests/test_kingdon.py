@@ -12,7 +12,6 @@ from fractions import Fraction
 from sympy import Symbol, expand, sympify, cos, sin, sqrt, atan, Piecewise, Eq
 from kingdon import (Algebra, MultiVector, Scalar, Vector, Bivector, Trivector, Quadvector,
                      Bireflection, Direction, EVector, UPoint, Point, Translation, symbols)
-from kingdon.operator_dict import UnaryOperatorDict
 
 
 def test_MultiVector(ga101):
@@ -914,7 +913,7 @@ def test_compile_operator_existence(symbolic):
     operators = alg.registry.copy()
     for op_name, op_dict in operators.items():
         if op_name == 'sqrt': continue  # Do not agree because one actually does the sqrt while the other postpones.
-        if isinstance(op_dict.operator, UnaryOperatorDict):
+        if op_dict.arity == 1:
             def myfunc(x):
                 return getattr(x, op_name)()
 
@@ -1327,7 +1326,7 @@ def test_large():
         if op_name in ['proj', 'sw']:
             continue # These are defined in terms of other operators and thus do not have to be tested separately.
 
-        if isinstance(op_small.operator, UnaryOperatorDict):
+        if op_small.arity == 1:
             xy_large = op_large(x)
             xy_small = op_small(x)
         else:
