@@ -237,7 +237,7 @@ Operators
 
 .. include:: _operators.rst.inc
 
-Each of these operators is also a Map, which you can specialize for types, curry and compose.
+The built-in operator Maps can be specialized for types, curried and composed.
 See :doc:`maps`.
 
 
