@@ -21,6 +21,8 @@ class TapeRecorder:
     __rmul__ = MultiVector.__rmul__
     sw = __rshift__ = MultiVector.sw
     __rrshift__ = MultiVector.__rrshift__
+    __lshift__ = MultiVector.__lshift__
+    __rlshift__ = MultiVector.__rlshift__
     proj = __matmul__ = MultiVector.proj
     __rmatmul__ = MultiVector.__rmatmul__
     cp = MultiVector.cp

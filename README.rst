@@ -309,6 +309,10 @@ Overview of Operators
      - $\\left(-1\\right)^{\\text{grade}\\left(b\\right) \\text{grade}\\left(a\\right)} b a \\widetilde{b}$
      - :code:`b >> a`
      - :code:`b.sw(a)`
+   * - Conjugate :code:`a` by the reverse of :code:`b` with :math:`\widetilde{b}b = 1`
+     - $\\left(-1\\right)^{\\text{grade}\\left(b\\right) \\text{grade}\\left(a\\right)} \\widetilde{b} a b$
+     - :code:`a << b`
+     - :code:`(~b).sw(a)`
    * - Project :code:`a` onto :code:`b` with :math:`\widetilde{b}b = 1`
      - $(a \\cdot b) \\widetilde{b}$
      - :code:`a @ b`
