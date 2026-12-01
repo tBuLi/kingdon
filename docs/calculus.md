@@ -73,4 +73,22 @@ assert dq(x) == derivative(x) * q == 2 * x
 assert (F * derivative(x))(y) == (F * Dx)(x, y)
 ```
 
+## Laplacian
+
+Compose derivatives while the vector argument is open, then supply its value. For a flat Euclidean vector argument with commuting second partials, $D\wedge D=0$, so $D^2=D\cdot D$ is the scalar Laplacian. Applied to the square above in three dimensions, it gives $D^2 q=D(2x)=6$.
+
+```python
+D = derivative(Vector)
+assert ((D * D) * q)(x) == (D * (D * q))(x)
+assert ((D | D) * q)(x) == ((D * D) * q)(x)
+assert ((D * D) * q)(x) == 6
+```
+
+For different open vector arguments, the rightmost derivative acts first. For $F(x,y)=xy$ above, $D_y F=-x$ and $D_x F=3y$, giving
+
+```python
+assert ((Dx * Dy) * F)(x, y) == (Dx * (Dy * F))(x, y) == -3
+assert ((Dy * Dx) * F)(x, y) == (Dy * (Dx * F))(x, y) == 9
+```
+
 [Hestenes & Sobczyk, *Clifford Algebra to Geometric Calculus*, §§2-1–2-3](../refs/Hestenes-Sobczyk-1984-Clifford-Algebra-to-Geometric-Calculus.pdf)
