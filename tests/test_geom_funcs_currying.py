@@ -8,7 +8,7 @@ import sympy
 from kingdon import Algebra, Bivector, MultiVector, Vector
 from kingdon.operator_dict import AlgebraError
 
-from .maps_helpers import same, sample
+from .geom_funcs_helpers import same, sample
 from .test_cse import get_op_counts
 
 
@@ -97,11 +97,11 @@ def test_currying_an_operator_made_from_a_lambda_or_a_partial(alg, x, y):
         assert same(f(x)(y), x * y)
 
 
-def test_curried_map_is_the_same_type_as_the_map(alg, x):
+def test_curried_geom_func_is_the_same_type_as_the_geom_func(alg, x):
     assert type(alg.gp(x)) is type(alg.gp)
 
 
-def test_specializations_and_curried_maps_stay_out_of_the_registry(alg, x):
+def test_specializations_and_curried_geom_funcs_stay_out_of_the_registry(alg, x):
     f = add_f(alg)
     names = set(alg.registry)
     f(Vector)
@@ -140,7 +140,7 @@ def test_skipping_an_argument_of_a_scaled_product_gives_the_direct_result(alg, x
     assert same(q(None, y)(x), q(x, y))
 
 
-def test_two_curried_maps_with_the_same_keys_keep_their_own_values(alg, x, y):
+def test_two_curried_geom_funcs_with_the_same_keys_keep_their_own_values(alg, x, y):
     x2 = sample(alg.vector)
     g, g2 = alg.gp(x), alg.gp(x2)
     assert same(g2(y), x2 * y)
@@ -172,7 +172,7 @@ def test_empty_curried_coefficients_without_cse(wrapped):
     assert same(second(x)(y), y)
 
 
-def test_remaining_arguments_of_a_curried_map_get_code_per_keys(alg, x, y):
+def test_remaining_arguments_of_a_curried_geom_func_get_code_per_keys(alg, x, y):
     g = alg.gp(x)
     assert get_op_counts(g[(alg.vector(e1=2.),)].func)[0] < get_op_counts(g[(y,)].func)[0]
 
@@ -185,7 +185,7 @@ def test_curried_sandwich_takes_fewer_operations_per_call_than_the_full_call(pga
     assert curried_adds <= adds
 
 
-def test_each_call_of_a_curried_map_runs_one_generated_function():
+def test_each_call_of_a_curried_geom_func_runs_one_generated_function():
     """ Anything more would mean that the curried coefficients are calculated again. """
     runs = []
 
@@ -212,7 +212,7 @@ def test_currying_under_numba():
     assert same(alg.sw(batch)(y), batch >> y)
 
 
-def test_symbolic_map_in_a_large_algebra_curries():
+def test_symbolic_geom_func_in_a_large_algebra_curries():
     alg = Algebra(7)
 
     @alg.add_operator(symbolic=True)
@@ -229,7 +229,7 @@ def test_curried_argument_from_another_algebra_raises_algebra_error(alg):
         alg.gp(sample(Algebra(4).vector))
 
 
-def test_curried_map_checks_the_open_arguments_algebra():
+def test_curried_geom_func_checks_the_open_arguments_algebra():
     alg = Algebra(2)
     a = alg.vector([1, 2])
     product = alg.gp(a)
@@ -238,13 +238,13 @@ def test_curried_map_checks_the_open_arguments_algebra():
         product(Algebra(0, 2).vector([1, 2]))
 
 
-def test_curried_map_prints_each_argument_in_its_position(alg, x):
+def test_curried_geom_func_prints_each_argument_in_its_position(alg, x):
     f = add_f(alg)
     assert repr(f(x)) == 'f(<curried Vector>, MultiVector, MultiVector)'
     assert repr(f(None, x)) == 'f(MultiVector, <curried Vector>, MultiVector)'
 
 
-def test_curried_map_rejects_more_arguments_than_it_has_open(alg, x, y, z):
+def test_curried_geom_func_rejects_more_arguments_than_it_has_open(alg, x, y, z):
     g = add_f(alg)(x)
     assert same(g(y, z), x * y * z)
     with pytest.raises(TypeError):

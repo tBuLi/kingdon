@@ -1,7 +1,7 @@
 """ Polynomial CSE, which runs by default, gives the same result as evaluating the expression directly. """
 from kingdon import Algebra
 
-from .maps_helpers import same, sample
+from .geom_funcs_helpers import same, sample
 
 
 def test_temporaries_do_not_change_the_result():

@@ -1,25 +1,28 @@
 """
-Every operator of an algebra is a :class:`Map`, and every Map has an
-:class:`OperatorDict` that makes and caches its code.
+Every operator of an algebra is a :class:`GeometricFunction`, and every
+geometric function has an :class:`OperatorDict` that makes and caches
+its code.
 
 What a call :code:`f(*args)` does:
 
 1. With a multivector for every open argument, the OperatorDict of the
-   Map looks up the code for their types and keys, makes it with its
-   :code:`code_generator` if it has none yet, and runs it.
+   geometric function looks up the code for their types and keys, makes
+   it with its :code:`code_generator` if it has none yet, and runs it.
    :code:`code_generator` is :func:`compile_symbolic`,
    :func:`compile_recorded`, or in a large algebra
    :func:`call_directly`.
-2. Anything else goes to :func:`_bind_arguments`. Tapes record the Map,
-   Maps compose with it, and types and values give a new Map with those
-   arguments: a specialization or a curried Map.
-3. The code of a curried Map comes from :func:`_curried_code`. It
-   factors a symbolic pass of the function into the code of the curried
-   coefficients and the code that takes them, and the
-   operator keeps both, so currying a new
-   value compiles nothing.
-4. :attr:`Map.kernel` and :attr:`Map.outermorphism` read the same cache,
-   for the whole layout of the declared types.
+2. Anything else goes to :func:`_bind_arguments`. Tapes record the
+   geometric function, geometric functions compose with it, and types
+   and values give a new geometric function with those arguments: a
+   specialization or a curried geometric function.
+3. The code of a curried geometric function comes from
+   :func:`_curried_code`. It factors a symbolic pass of the function
+   into the code of the curried coefficients and the code that takes
+   them, and the operator keeps both, so currying a new value compiles
+   nothing.
+4. :attr:`GeometricFunction.kernel` and
+   :attr:`GeometricFunction.outermorphism` read the same cache, for the
+   whole layout of the declared types.
 """
 from __future__ import annotations
 
@@ -61,8 +64,8 @@ def resolve_and_expand(func):
     def wrapper(*mvs):
         mvs = list(mvs)
         for i, mv in enumerate(mvs):
-            # Multivector types and Maps are callable too, but are Map arguments as they are.
-            while not isinstance(mv, (MultiVector, MultiVectorType, Map)) and isinstance(mv, Callable):
+            # Multivector types and geometric functions are callable too, but are arguments of a geometric function as they are.
+            while not isinstance(mv, (MultiVector, MultiVectorType, GeometricFunction)) and isinstance(mv, Callable):
                 mv = mv()
             mvs[i] = mv
 
@@ -140,7 +143,7 @@ def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
     """
     The default :code:`code_generator` of an :class:`OperatorDict`:
     compile a symbolic pass of its function. This is the only one with
-    which a curried Map factors.
+    which a curried geometric function factors.
     """
     if _factors_when_curried(operator):
         symbolic_pass = operator.symbolic_pass(types_in, shapes_in)
@@ -189,12 +192,14 @@ class OperatorDict(Mapping):
 
     Here, :code:`ops.gp` is a function that takes two symbolic
     :class:`~kingdon.multivector.MultiVector` as input and outputs a
-    single :class:`~kingdon.multivector.MultiVector`. Every :class:`Map`
-    has one, which is shared by its specializations.
+    single :class:`~kingdon.multivector.MultiVector`. Every
+    :class:`GeometricFunction` has one, which is shared by its
+    specializations.
 
-    :param name: The name of the operator. The operator of a Map without
-        a name of its own has how that Map prints here instead, with a
-        placeholder for each argument.
+    :param name: The name of the operator. The operator of a geometric
+        function without a name of its own has how that geometric
+        function prints here instead, with a placeholder for each
+        argument.
     :param code_generator: The function that makes the code for the
         types and keys of the inputs, and for their shapes:
         :func:`compile_symbolic`, :func:`compile_recorded` or
@@ -347,24 +352,23 @@ def _factor_code(operator, types, shapes, positions):
 
 
 @dataclass(eq=False)
-class Map:
+class GeometricFunction:
     """
     A function from multivectors to a multivector that an algebra can
     generate code for. It is an operator with the declared type of each
     of its open arguments and the value of each curried one. Calling it
     with multivectors evaluates it, with a type specializes it, with a
-    value curries it, and with a Map composes it.
+    value curries it, and with a geometric function composes it.
 
-    :param operator: The :class:`OperatorDict` of the function of this
-        Map.
-    :param _arguments: The :attr:`arguments` of this Map, which default
-        to the type hints of the function.
+    :param operator: The :class:`OperatorDict` of its function.
+    :param _arguments: The :attr:`arguments` of this geometric function,
+        which default to the type hints of the function.
     """
     operator: OperatorDict
     _arguments: tuple = None
-    accepts_maps: bool = field(default=True, repr=False)
-    # replace() passes the root's map cache to every specialized or curried view.
-    _maps: dict = field(default_factory=dict, repr=False)
+    accepts_geometric_functions: bool = field(default=True, repr=False)
+    # replace() passes the root's cache of geometric functions to every specialized or curried view.
+    _geometric_functions: dict = field(default_factory=dict, repr=False)
     algebra: Algebra = field(init=False, repr=False)
 
     neg = __neg__ = MultiVector.neg
@@ -407,9 +411,9 @@ class Map:
     @cached_property
     def arguments(self) -> tuple:
         """
-        What this Map has for each argument of its function: the
-        declared type of an open argument, or the value of a curried
-        one.
+        What this geometric function has for each argument of its
+        function: the declared type of an open argument, or the value of
+        a curried one.
         """
         # Read from the hints at first use, so a hint that does not resolve raises there and not when the operator is added.
         if self._arguments is not None:
@@ -418,11 +422,11 @@ class Map:
 
     @cached_property
     def _curried_arguments(self) -> dict[int, MultiVector]:
-        """The values of this Map’s curried arguments, keyed by their positions in the original operator."""
+        """The values of this geometric function’s curried arguments, keyed by their positions in the original operator."""
         return {i: arg for i, arg in enumerate(self.arguments) if isinstance(arg, MultiVector)}
 
     def _calculate_coefficients(self, code):
-        """Calculate the coefficients of this Map in its open arguments from the values of its curried arguments."""
+        """Calculate the coefficients of this geometric function in its open arguments from the values of its curried arguments."""
         curried = self._curried_arguments.values()
         calculate = code.func if any(mv.issymbolic for mv in curried) else code.wrapped_func
         return calculate(*(mv.values() for mv in curried))
@@ -435,9 +439,10 @@ class Map:
     @cached_property
     def codes(self) -> OperatorDict:
         """
-        The code of this Map for each set of types and keys of its open
-        arguments. That of a curried Map holds what it needs of the
-        curried arguments, so it has an OperatorDict of its own.
+        The code of this geometric function for each set of types and
+        keys of its open arguments. That of a curried geometric function
+        holds what it needs of the curried arguments, so it has an
+        OperatorDict of its own.
         """
         if self.arity == len(self.arguments):
             return self.operator
@@ -460,22 +465,22 @@ class Map:
         return _bind_arguments(self, *args)
 
     def __pow__(self, power):
-        """ This Map applied :code:`power` times to its own output. """
+        """ This geometric function applied :code:`power` times to its own output. """
         if power != int(power) or power < 0:
-            raise ValueError(f'A Map can only be raised to a non-negative integer, not {power}.')
+            raise ValueError(f'A geometric function can only be raised to a non-negative integer, not {power}.')
         if power == 0:
-            return _map_of_function(self.algebra, 'identity({0})', lambda a: a, [self.algebra.mvtype])
+            return _geometric_function_of(self.algebra, 'identity({0})', lambda a: a, [self.algebra.mvtype])
         return reduce(lambda composition, _: self(composition), range(power - 1), self)
 
     @cached_property
     def kernel(self) -> MultiVector:
         """
-        The coefficients of this Map on the basis blades of its inputs, as a multivector of its output type with one axis per input, followed by those of its :attr:`shape`.
+        The coefficients of this extensor on the basis blades of its inputs, as a multivector of its output type with one axis per input, followed by those of its :attr:`shape`.
         An input axis covers the whole layout of that input, fixed components included, while the multivector holds the free components of the output.
-        Its entries are the curried coefficients of this Map, so they are whatever the coefficients of the curried arguments are.
+        Its entries are the curried coefficients of this extensor, so they are whatever the coefficients of the curried arguments are.
 
-        :raises TypeError: If this Map is not linear in each open
-            argument. Curried arguments are symbols in this check, so it
+        :raises TypeError: If this geometric function is not an
+            extensor. Curried arguments are symbols in this check, so it
             does not depend on their value. A fixed component of a
             declared type counts as the one factor of its argument, so
             for such a type this means multilinear in homogeneous
@@ -512,12 +517,12 @@ class Map:
         return Shape(_batch_shape(self), _code_for_declared_types(self).mvtype)
 
     @cached_property
-    def outermorphism(self) -> Map:
-        """ The extension of this linear Map from vectors to vectors to all grades, such that :code:`f.outermorphism(a ^ b) == f(a) ^ f(b)`. """
+    def outermorphism(self) -> GeometricFunction:
+        """ The extension of this extensor from vectors to vectors to all grades, such that :code:`f.outermorphism(a ^ b) == f(a) ^ f(b)`. """
         open_types = [arg for arg in self.arguments if isinstance(arg, MultiVectorType)]
         if open_types != [Vector] or not set(_code_for_declared_types(self).keys_out) <= set(_layout_keys(self.algebra, Vector)):
-            raise TypeError(f'{self!r} is not a Map from vectors to vectors, so it has no outermorphism.')
-        _kernel_factors_and_entries(self)  # A Map that is not linear raises here.
+            raise TypeError(f'{self!r} is not a geometric function from vectors to vectors, so it has no outermorphism.')
+        _kernel_factors_and_entries(self)  # A geometric function that is not an extensor raises here.
         algebra, operator, position = self.algebra, self.operator, self.arguments.index(Vector)
 
         def outermorphism(*mvs):
@@ -533,19 +538,20 @@ class Map:
             blades = (ops.gp(ops.scalar(algebra, coefficient), image(algebra.bin2canon[key])) for key, coefficient in mvs[position].items())
             return reduce(ops.add, blades, ops.dict_to_multivector({}, algebra))
 
-        root = _cached(self._maps, ('outermorphism', position), lambda: _map_of_function(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator.codegen_input_types.values(), **_codegen_options(operator)))
+        root = _cached(self._geometric_functions, ('outermorphism', position), lambda: _geometric_function_of(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator.codegen_input_types.values(), **_codegen_options(operator)))
         return _with_arguments(root, tuple(algebra.mvtype if a is Vector else a for a in self.arguments))
 
 
 def _print_template(operator: OperatorDict) -> str:
     """
-    How the Map of an operator prints, with a placeholder for each
-    argument. A composition nests the templates of its operands in it.
+    How the geometric function of an operator prints, with a placeholder
+    for each argument. A composition nests the templates of its operands
+    in it.
     """
     return operator.name if '{' in operator.name else f"{operator.name}({', '.join('{%d}' % i for i in range(len(operator.codegen_input_types)))})"
 
 
-def _with_curried(f: Map, given, of=lambda mv: mv) -> tuple:
+def _with_curried(f: GeometricFunction, given, of=lambda mv: mv) -> tuple:
     """
     One item per argument of the operator of :code:`f`: those in
     :code:`given` for the open arguments, and :code:`of` its value for a
@@ -555,13 +561,13 @@ def _with_curried(f: Map, given, of=lambda mv: mv) -> tuple:
     return tuple(next(given) if isinstance(a, MultiVectorType) else of(a) for a in f.arguments)
 
 
-def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
+def _curried_code(f: GeometricFunction, types_in, shapes_in) -> CompiledExpression:
     """
-    The :code:`code_generator` of a curried Map: its code for these
-    types and keys of the open arguments, which holds what it needs of
-    the curried ones. For an operator that factors those are the curried
-    coefficients, calculated here, and otherwise their values, placed
-    between the open arguments.
+    The :code:`code_generator` of a curried geometric function: its code
+    for these types and keys of the open arguments, which holds what it
+    needs of the curried ones. For an operator that factors those are
+    the curried coefficients, calculated here, and otherwise their
+    values, placed between the open arguments.
     """
     types = _with_curried(f, types_in, lambda mv: (type(mv), mv.keys()))
     shapes = _with_curried(f, shapes_in, lambda mv: mv.shape)
@@ -580,18 +586,18 @@ def _curried_code(f: Map, types_in, shapes_in) -> CompiledExpression:
 
 
 @resolve_and_expand
-def _bind_arguments(f: Map, *args):
+def _bind_arguments(f: GeometricFunction, *args):
     """
-    A call of a Map that is not on multivectors alone: tapes record the
-    Map, a Map composes with it, a type specializes it and a value
-    curries it, while :code:`None` skips an argument. With a number for
-    every open argument it is evaluated.
+    A call of a geometric function that is not on multivectors alone:
+    tapes record it, a geometric function composes with it, a type
+    specializes it and a value curries it, while :code:`None` skips an
+    argument. With a number for every open argument it is evaluated.
     """
     if len(args) > f.arity:
         raise TypeError(f'{f!r} takes {f.arity} arguments, but was given {len(args)}.')
     if any(isinstance(arg, TapeRecorder) for arg in args):
         return _record_on_tape(f, args)
-    if any(isinstance(arg, Map) for arg in args):
+    if any(isinstance(arg, GeometricFunction) for arg in args):
         return _compose(f, args)
     if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
         return f.codes(*args)
@@ -612,33 +618,34 @@ def _bind_argument(algebra, declared: type, arg):
     mv = arg if isinstance(arg, MultiVector) else Scalar.fromkeysvalues(algebra, (0,), [arg])
     if mv.algebra != algebra:
         raise AlgebraError("Cannot multiply elements of different algebra's.")
-    # Times one copies an array, keeps a tensor in its autograd graph and is the same number or symbol, so the Map keeps the value it was given.
+    # Times one copies an array, keeps a tensor in its autograd graph and is the same number or symbol, so the geometric function keeps the value it was given.
     return mv.map(lambda v: v * 1)
 
 
-def _with_arguments(f: Map, arguments: tuple) -> Map:
+def _with_arguments(f: GeometricFunction, arguments: tuple) -> GeometricFunction:
     """
-    The Map of the operator of :code:`f` with these arguments. Without
-    curried arguments it is a specialization, which is the same Map
-    every time.
+    The geometric function of the operator of :code:`f` with these
+    arguments. Without curried arguments it is a specialization, which
+    is the same geometric function every time.
     """
     if all(new is old for new, old in zip(arguments, f.arguments)):
         return f
     if all(isinstance(a, MultiVectorType) for a in arguments):
         if f._arguments is None:
-            f._maps[f.arguments] = f
-        return _cached(f._maps, arguments, lambda: replace(f, _arguments=arguments))
+            f._geometric_functions[f.arguments] = f
+        return _cached(f._geometric_functions, arguments, lambda: replace(f, _arguments=arguments))
     new = replace(f, _arguments=arguments)
     _batch_shape(new)  # Curried arguments that do not broadcast raise here.
     return new
 
 
-def _record_on_tape(f: Map, args) -> TapeRecorder:
+def _record_on_tape(f: GeometricFunction, args) -> TapeRecorder:
     """
-    The tape of a Map on tapes, for a function added with
-    :code:`symbolic=False` that calls it. It calls the code of the Map
-    by a name of its own in the namespace of the algebra. Captured
-    coefficients live in that namespace so they retain their type.
+    The tape of a geometric function on tapes, for a function added with
+    :code:`symbolic=False` that calls it. It calls the code of the
+    geometric function by a name of its own in the namespace of the
+    algebra. Captured coefficients live in that namespace so they retain
+    their type.
     """
     algebra = f.algebra
     tapes = [arg if isinstance(arg, TapeRecorder) else TapeRecorder.from_constant(algebra, arg) for arg in args]
@@ -649,22 +656,23 @@ def _record_on_tape(f: Map, args) -> TapeRecorder:
     return TapeRecorder(algebra, f"{name}({', '.join(tape.expr for tape in tapes)})", code.keys_out, code.mvtype)
 
 
-def _compose(f: Map, args) -> Map:
+def _compose(f: GeometricFunction, args) -> GeometricFunction:
     """
-    :code:`f` on the outputs of the Maps in :code:`args`, as the Map of
-    a new function, which generates code for the whole composition at
-    once. Its arguments are those of the Map operands, in order, in
-    place of the argument they are given for. In a sum or
-    difference the second Map operand takes the open arguments of the first.
+    :code:`f` on the outputs of the geometric functions in :code:`args`,
+    as a geometric function with a new defining function, which
+    generates code for the whole composition at once. Its arguments are
+    those of the geometric function operands, in order, in place of the
+    argument they are given for. In a sum or difference the second
+    geometric function operand takes the open arguments of the first.
     """
     operator = f.operator
-    if not f.accepts_maps:
-        raise TypeError(f'{operator.name} of a Map means that operation on the Map itself, which does not exist yet.')
-    # The plan says where each argument of f comes from: an argument of the new function, or the operator of a Map operand on several of them.
+    if not f.accepts_geometric_functions:
+        raise TypeError(f'{operator.name} of a geometric function means that operation on the geometric function itself, which does not exist yet.')
+    # The plan says where each argument of f comes from: an argument of the new function, or the operator of a geometric function operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
     for declared, hint in zip(f.arguments, operator.codegen_input_types.values()):
         arg = next(args, None) if isinstance(declared, MultiVectorType) else declared
-        if not isinstance(arg, Map):
+        if not isinstance(arg, GeometricFunction):
             plan.append((None, (len(arguments),)))
             hints.append(hint)
             arguments.append(_bind_argument(f.algebra, declared, arg) if isinstance(declared, MultiVectorType) else arg)
@@ -690,23 +698,23 @@ def _compose(f: Map, args) -> Map:
             operands.append(values[0] if operand is None else call(operand, values))
         return call(operator, operands)
 
-    def make_map():
+    def make_geometric_function():
         placeholders = ['{%d}' % i for i in range(len(arguments))]
         template = apply(placeholders, lambda op, args: _print_template(op).format(*args))
 
         def composition(*mvs):
             return apply(mvs, lambda op, args: op.codegen(*args))
 
-        return _map_of_function(f.algebra, template, composition, hints, **_codegen_options(operator))
+        return _geometric_function_of(f.algebra, template, composition, hints, **_codegen_options(operator))
 
     # An OperatorDict is not hashable, and the plan keeps the operands alive.
     key = 'composition', *((id(operand), indices) for operand, indices in plan)
-    return _with_arguments(_cached(f._maps, key, make_map), tuple(arguments))
+    return _with_arguments(_cached(f._geometric_functions, key, make_geometric_function), tuple(arguments))
 
 
-def _declared_inputs(f: Map):
+def _declared_inputs(f: GeometricFunction):
     """
-    Return the input types, keys and shapes used to find a Map’s output type, shape and kernel.
+    Return the input types, keys and shapes used to find a geometric function’s output type, shape and kernel.
     Open arguments use the whole layout of their declared type and an empty batch shape.
     Curried arguments supply their actual keys and shapes.
     """
@@ -722,50 +730,51 @@ def _declared_inputs(f: Map):
     return tuple(types), tuple(shapes)
 
 
-def _code_for_declared_types(f: Map) -> CompiledExpression:
-    """ The code for the whole layout of the declared types, which says what a Map returns. No curried coefficients are calculated for it. """
+def _code_for_declared_types(f: GeometricFunction) -> CompiledExpression:
+    """ The code for the whole layout of the declared types, which says what a geometric function returns. No curried coefficients are calculated for it. """
     inputs = _declared_inputs(f)
     if _factors_when_curried(f.operator) and f.arity < len(f.arguments):
         return f.operator.factors(*inputs, tuple(f._curried_arguments))[1]
     return _code_for(f.operator, *inputs)
 
 
-def _kernel_factors_and_entries(f: Map):
+def _kernel_factors_and_entries(f: GeometricFunction):
     """
-    For :attr:`Map.kernel`: the factors for the whole layout of the
-    declared types of the open arguments, fixed components included, and
-    the entries of the kernel that they give.
+    For :attr:`GeometricFunction.kernel`: the factors for the whole
+    layout of the declared types of the open arguments, fixed components
+    included, and the entries of the kernel that they give.
     """
     calculate, code, kernel = f.operator.factors(*_declared_inputs(f), tuple(f._curried_arguments))
     if (entries := kernel()) is None:
-        raise TypeError(f'{f!r} is not multilinear, so it has no kernel.')
+        raise TypeError(f'{f!r} is not an extensor, so it has no kernel.')
     return calculate, code, entries
 
 
-def _batch_shape(f: Map) -> tuple[int]:
+def _batch_shape(f: GeometricFunction) -> tuple[int]:
     """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
     # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
     axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator.codegen_input_types.values()]
     return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in f._curried_arguments.items()))
 
 
-def _map_of_function(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> Map:
+def _geometric_function_of(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> GeometricFunction:
     """
-    The Map of a Python function on symbolic multivectors, one for each
-    of :code:`hints`, which prints as :code:`template`. Compositions,
-    outermorphisms and kernels are Maps of such functions.
+    The geometric function defined by a Python function on symbolic
+    multivectors, one for each of :code:`hints`, which prints as
+    :code:`template`. Compositions, outermorphisms and evaluation
+    extensors are defined by such functions.
     """
     # A name with a separator, so no two arguments can give the same symbol.
     parameters = [inspect.Parameter(f'x{i}_', inspect.Parameter.POSITIONAL_ONLY, annotation=hint) for i, hint in enumerate(hints)]
     function.__signature__ = inspect.Signature(parameters, return_annotation=output)
-    return Map(OperatorDict(template, function, algebra, codegen_symbolcls=RationalPolynomial.fromname, **options))
+    return GeometricFunction(OperatorDict(template, function, algebra, codegen_symbolcls=RationalPolynomial.fromname, **options))
 
 
-def _evaluation_map(algebra, output: type, inputs: tuple[type]) -> Map:
+def _evaluation_extensor(algebra, output: type, inputs: tuple[type]) -> GeometricFunction:
     """
-    The evaluation map behind calling a multivector as a kernel, see
-    :meth:`~kingdon.multivector.MultiVector.__call__`: it contracts its
-    first argument, a kernel of the :code:`output` type, with
+    The evaluation extensor behind calling a multivector as a kernel,
+    see :meth:`~kingdon.multivector.MultiVector.__call__`: it contracts
+    its first argument, a kernel of the :code:`output` type, with
     multivectors of the :code:`inputs` types. An axis of the kernel
     follows the layout of its input type, fixed components included.
     With fewer inputs than the kernel has axes, the other axes stay on
@@ -784,4 +793,4 @@ def _evaluation_map(algebra, output: type, inputs: tuple[type]) -> Map:
         return k.fromkeysvalues(algebra, k.keys(), [contract(entries, axes) for entries in k.values()], raw=True)
 
     template = f"kernel({', '.join('{%d}' % (i + 1) for i in range(len(inputs)))})"
-    return _map_of_function(algebra, template, kernel, [MultiVector[tuple(map(len, layouts))], *inputs], output)
+    return _geometric_function_of(algebra, template, kernel, [MultiVector[tuple(map(len, layouts))], *inputs], output)

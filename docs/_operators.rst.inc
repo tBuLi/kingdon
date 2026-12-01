@@ -178,7 +178,7 @@
      -
      - :code:`a.grade(k)`
 
-.. rubric:: One multivector and one Map
+.. rubric:: One multivector and one geometric function
 
 .. list-table:: Operand order with a fixed multivector
    :header-rows: 1
@@ -190,9 +190,9 @@
    * - :code:`f * a`
      - :code:`f(x) * a`
 
-.. rubric:: Maps only
+.. rubric:: Geometric functions only
 
-.. list-table:: Binary operators on two Maps
+.. list-table:: Binary operators on two geometric functions
    :header-rows: 1
 
    * - Operation
@@ -209,16 +209,16 @@
      - :code:`f(*xs) * g(*ys)`
    * - Composition
      - :code:`f(g)`
-     - :code:`f(g(x))` for compatible Maps that each take one input
+     - :code:`f(g(x))` for compatible geometric functions that each take one input
 
 For separate argument groups, pass :code:`xs` followed by :code:`ys`.
-For a sum or difference, the Maps must have the same number of open arguments
+For a sum or difference, the geometric functions must have the same number of open arguments
 and the result takes its declared input types from :code:`f`.
 
-Unary Map operations act on the Map itself. Powers of an endomorphism correspond
-to powers of its matrix representation when the Map is linear.
+Unary operations on a geometric function act on the geometric function itself. Powers of an endomorphism correspond
+to powers of its matrix representation when it is an extensor.
 
-.. list-table:: Unary operators on a Map
+.. list-table:: Unary operators on a geometric function
    :header-rows: 1
 
    * - Operation
@@ -226,9 +226,9 @@ to powers of its matrix representation when the Map is linear.
      - Meaning
    * - Negation
      - :code:`-f` or :code:`f.neg()`
-     - The Map whose output is :code:`-f(*args)`.
+     - The geometric function whose output is :code:`-f(*args)`.
    * - Power
      - :code:`f ** n`
-     - For a Map that composes with itself, apply it :code:`n` times for a positive integer :code:`n`.
-       For example, :code:`(f ** 2)(x) == f(f(x))`. The zeroth power is the identity Map.
+     - For a geometric function that composes with itself, apply it :code:`n` times for a positive integer :code:`n`.
+       For example, :code:`(f ** 2)(x) == f(f(x))`. The zeroth power is the identity.
        Negative and fractional powers raise :class:`ValueError`.

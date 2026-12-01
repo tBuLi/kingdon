@@ -1,4 +1,4 @@
-""" Helpers shared by the test_maps_* files. """
+""" Helpers shared by the test_geom_funcs_* files. """
 import numpy as np
 import pytest
 import sympy
@@ -32,14 +32,14 @@ def same(a, b):
     return all(_close(getattr(a, blade), getattr(b, blade)) for blade in a.algebra.canon2bin)
 
 
-def ismultilinear(m) -> bool:
+def isextensor(m) -> bool:
     """
-    Whether a Map has a kernel, which only a multilinear map has.
+    Whether `m` has a kernel, which only an extensor has.
     """
     try:
         m.kernel
     except TypeError as error:
-        if 'not multilinear' not in str(error):
+        if 'not an extensor' not in str(error):
             raise
         return False
     return True

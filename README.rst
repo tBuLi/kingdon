@@ -59,7 +59,7 @@ In bullet points:
 - Automatic broadcasting, such that transformations can be applied to e.g. point-clouds.
 - Integer powers preserve shared symbolic operands, including for interval-valued coefficients.
 - Compatible with `einops <https://einops.rocks/>`__ if you :code:`import kingdon.einops_backend` before you do your einops magic.
-- Operators are Maps: you can specialize them for types, curry them, compose them, and get their kernel. Currying makes calls faster if the curried argument enters non-linearly, as :code:`R` does in :code:`R >> x`.
+- Operators are geometric functions: you can specialize them for types, curry them, compose them, and get their kernel if they are extensors. Currying makes calls faster if the curried argument enters non-linearly, as :code:`R` does in :code:`R >> x`.
 - Compatible with `numba <https://numba.pydata.org/>`__ and other JIT compilers to speed-up numerical computations.
 
 Array Syntax

@@ -10,14 +10,43 @@ symbolic simplification and just-in-time compilation to achieve high-performance
 
 .. rst-class:: kd-features
 
-- Symbolically optimized code generation.
-- Leverage sparseness of input.
-- `ganja.js <https://github.com/enkimute/ganja.js>`__ enabled graphics in jupyter notebooks.
-- Agnostic to the input types: work with GA's over `numpy <https://numpy.org/>`__ arrays, `torch <https://pytorch.org/>`__ tensors, `sympy <https://www.sympy.org/>`__ expressions, etc. Any object that overloads addition, subtraction and multiplication makes for valid multivector coefficients in :code:`kingdon`.
-- Automatic broadcasting, such that transformations can be applied to e.g. point-clouds.
-- Compatible with `einops <https://einops.rocks/>`__ if you :code:`import kingdon.einops_backend` before you do your einops magic.
-- Operators are Maps: you can specialize them for types, curry them, compose them, and get their kernel. Currying makes calls faster if the curried argument enters non-linearly, as :code:`R` does in :code:`R >> x`.
-- Compatible with `numba <https://numba.pydata.org/>`__ and other JIT compilers to speed-up numerical computations.
+- Symbolically optimized code generation
+- Leverages sparseness of input
+- Symbolic and numerical GA computations
+- `ganja.js <https://github.com/enkimute/ganja.js>`__ graphics in jupyter notebooks
+- Coefficients over `numpy <https://numpy.org/>`__, `torch <https://pytorch.org/>`__, `sympy <https://www.sympy.org/>`__, or anything with :code:`+`, :code:`-`, :code:`*`
+- Automatic broadcasting, e.g. over point-clouds
+- Compatible with `einops <https://einops.rocks/>`__ via :code:`kingdon.einops_backend`
+- Compatible with `numba <https://numba.pydata.org/>`__ and other JIT compilers
+- Operators are :doc:`geometric functions <geom_funcs>`: specialize, curry, compose, or extract the kernel of an extensor.
+
+Code Example
+------------
+
+Multivectors over arrays index like arrays, so a whole mesh is handled without loops. Here a tetrahedron:
+
+.. code-block:: python
+
+    >>> import numpy as np
+    >>> from kingdon import Algebra
+    >>> alg = Algebra.fromname("3DPGA")
+    >>> vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    >>> faces = np.array([[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]])
+    >>> points = alg.upoint(vertices.T).dual()
+    >>> points.shape
+    Point[(4,)]
+    >>> triangles = points[faces]
+    >>> triangles.shape
+    Point[(4, 3)]
+    >>> planes = triangles[..., 0] & triangles[..., 1] & triangles[..., 2]
+    >>> planes.shape
+    Vector[(4,)]
+    >>> abs(planes).sum() / 2  # surface area
+    np.float64(2.3660254037844384)
+    >>> planes.e0.sum() / 6  # signed volume
+    np.float64(0.16666666666666666)
+
+See :doc:`arrays` for more.
 
 Teahouse Menu
 -------------
@@ -54,7 +83,7 @@ Cite as
    :hidden:
 
    arrays
-   maps
+   geom_funcs
    types
    examples/index
 

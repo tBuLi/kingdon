@@ -78,5 +78,5 @@ ignore = [
 "tests/test_graph.py" = ["PIE807"]  # lambda: [] as a graph function reads as "draw nothing"
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "docs/maps.rst"]
-addopts = "--doctest-glob=maps.rst"  # the examples in the user guide on Maps are tests too
+testpaths = ["tests", "docs/geom_funcs.rst"]
+addopts = "--doctest-glob=geom_funcs.rst"  # the examples in the user guide on geometric functions are tests too

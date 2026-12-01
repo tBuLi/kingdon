@@ -5,7 +5,7 @@ import sympy as sp
 
 from kingdon import Algebra, Vector
 
-from .maps_helpers import same, sample
+from .geom_funcs_helpers import same, sample
 from .test_kingdon import _Interval
 
 
@@ -103,7 +103,7 @@ def test_reading_the_shape_does_not_change_later_results(alg):
     assert np.allclose(grad.numpy(), expected.numpy())
 
 
-def test_curried_map_keeps_the_value_its_argument_had_at_currying(alg):
+def test_curried_geom_func_keeps_the_value_its_argument_had_at_currying(alg):
     y = sample(alg.vector)
     x, arrays = alg.vector([1., 2.]), alg.vector([np.ones(3), 2 * np.ones(3)])
     g, expected = alg.gp(x), x * y

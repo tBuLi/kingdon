@@ -1,5 +1,5 @@
 """
-The outermorphism: a linear Map from vectors to vectors extended to all grades, such that f(a ^ b) == f(a) ^ f(b).
+The outermorphism: an extensor from vectors to vectors extended to all grades, such that f(a ^ b) == f(a) ^ f(b).
 
 `f.outermorphism` only exists when `f` has one open argument, declared Vector, is linear and returns a Vector.
 """
@@ -8,7 +8,7 @@ import pytest
 
 from kingdon import Algebra, Bivector, Vector
 
-from .maps_helpers import ismultilinear, rng, same, sample
+from .geom_funcs_helpers import isextensor, rng, same, sample
 
 
 @pytest.fixture
@@ -120,7 +120,7 @@ def test_not_outermorphisms(alg):
     def other_output(a: Vector):
         return a ^ alg.blades.e3
 
-    assert ismultilinear(not_linear) is False
+    assert isextensor(not_linear) is False
     for m in [too_many_arguments, wrong_argument_type, not_linear, wrong_output, other_output, alg.involute]:
         with pytest.raises(TypeError):
             m.outermorphism
