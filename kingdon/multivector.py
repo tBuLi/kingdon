@@ -612,11 +612,11 @@ class MultiVector(metaclass=MultiVectorType):
         of :code:`args`, which follows the layout of the type of that
         argument, fixed components included. A multivector is contracted
         with its axis, and a type leaves its axis open, which gives the
-        Map with what is left as its kernel. So
+        extensor with what is left as its kernel. So
         :code:`K(a, b) == K(type(a), type(b))(a, b)`. Nothing looks at
         the shape of the values.
         """
-        return self.algebra._evaluation_map(type(self), tuple(arg if isinstance(arg, MultiVectorType) else type(arg) for arg in args))(self, *args)
+        return self.algebra._evaluation_extensor(type(self), tuple(arg if isinstance(arg, MultiVectorType) else type(arg) for arg in args))(self, *args)
 
     def __contains__(self, item):
         item = item if isinstance(item, int) else self.algebra.canon2bin[item]

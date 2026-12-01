@@ -1,8 +1,8 @@
 """
-Maps from a kernel: `alg.bivector(K)(Vector, Vector)`. K has shape
-(n_free_out, *n_layout_in, *batch), with input axes in layout order.
-Expected results are hand calculations with numpy on the kernel, or the
-Map the kernel came from.
+Extensors from a kernel: `alg.bivector(K)(Vector, Vector)`. K has
+shape (n_free_out, *n_layout_in, *batch), with input axes in layout
+order. Expected results are hand calculations with numpy on the kernel,
+or the extensor the kernel came from.
 """
 import numpy as np
 import pytest
@@ -10,7 +10,7 @@ import sympy
 
 from kingdon import Algebra, Bivector, MultiVector, Point, Translation, Vector
 
-from .maps_helpers import same, sample
+from .geom_funcs_helpers import same, sample
 
 K2 = np.array([[[1., 2.], [3., 4.]]])
 M3 = np.array([[1., 2., 3.], [4., 5., 6.], [7., 8., 10.]])
@@ -31,7 +31,7 @@ def pga3d():
     return Algebra.fromname('3DPGA')
 
 
-def test_kernel_with_input_types_creates_a_map_of_the_output_type(alg, vga3d):
+def test_kernel_with_input_types_creates_an_extensor_of_the_output_type(alg, vga3d):
     a, b = sample(alg.vector), sample(alg.vector)
     out = alg.bivector(K2)(Vector, Vector)(a, b)
     assert isinstance(out, Bivector)
@@ -40,7 +40,7 @@ def test_kernel_with_input_types_creates_a_map_of_the_output_type(alg, vga3d):
     assert same(n(c), vga3d.vector(M3 @ c.values()))
 
 
-def test_map_from_a_kernel_behaves_like_any_other_map(alg):
+def test_extensor_from_a_kernel_behaves_like_any_other_extensor(alg):
     n = alg.bivector(K2)(Vector, Vector)
     a, b = sample(alg.vector), sample(alg.vector)
     assert type(n(a)) is type(n)
@@ -57,11 +57,11 @@ def test_input_axes_follow_the_layout_order_and_include_fixed_components(pga3d):
     assert np.allclose([getattr(out, blade) for blade in ('e1', 'e2', 'e3', 'e0')], K @ coefficients)
 
 
-def test_map_from_a_kernel_prints_as_a_kernel_with_its_output_type(alg):
+def test_extensor_from_a_kernel_prints_as_a_kernel_with_its_output_type(alg):
     assert repr(alg.bivector(K2)(Vector, Vector)) == 'kernel(Vector, Vector) -> Bivector'
 
 
-def test_batched_kernel_gives_a_batched_map(alg):
+def test_batched_kernel_gives_a_batched_extensor(alg):
     K = np.random.default_rng(0).normal(size=(1, 2, 2, 5))
     n = alg.bivector(K)(Vector, Vector)
     a, b = sample(alg.vector), sample(alg.vector)
@@ -72,7 +72,7 @@ def test_batched_kernel_gives_a_batched_map(alg):
     assert np.allclose(n.kernel.values(), K)
 
 
-def test_kernel_with_sympy_entries_gives_a_symbolic_map(alg):
+def test_kernel_with_sympy_entries_gives_a_symbolic_extensor(alg):
     s, t = sympy.symbols('s t')
     n = alg.bivector(np.array([[[s, 0], [0, t]]], dtype=object))(Vector, Vector)
     out = n(alg.vector([2., 3.]), alg.vector([5., 7.]))
@@ -80,7 +80,7 @@ def test_kernel_with_sympy_entries_gives_a_symbolic_map(alg):
     assert sympy.simplify(out.e12 - (10 * s + 21 * t)) == 0
 
 
-def test_sparse_input_to_a_map_from_a_kernel_uses_the_columns_of_its_keys(vga3d):
+def test_sparse_input_to_an_extensor_from_a_kernel_uses_the_columns_of_its_keys(vga3d):
     a = vga3d.vector(e2=2., e3=3.)
     assert same(vga3d.vector(M3)(Vector)(a), vga3d.vector(M3[:, 1] * 2. + M3[:, 2] * 3.))
 
@@ -99,7 +99,7 @@ def test_output_type_with_a_fixed_component_gives_that_type(pga3d):
     assert same(out, pga3d.point(K @ a.values()))
 
 
-def test_round_trip_reproduces_the_map(alg, pga3d):
+def test_round_trip_reproduces_the_extensor(alg, pga3d):
     @alg.add_operator(symbolic=True)
     def f(a, b):
         return a * b

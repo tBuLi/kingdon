@@ -18,7 +18,7 @@ symbolic simplification and just-in-time compilation to achieve high-performance
 - Automatic broadcasting, e.g. over point-clouds
 - Compatible with `einops <https://einops.rocks/>`__ via :code:`kingdon.einops_backend`
 - Compatible with `numba <https://numba.pydata.org/>`__ and other JIT compilers
-- Operators are :doc:`maps`: specialize, curry, compose, or extract their kernel.
+- Operators are :doc:`geometric functions <geom_funcs>`: specialize, curry, compose, or extract the kernel of an extensor.
 
 Code Example
 ------------
@@ -83,7 +83,7 @@ Cite as
    :hidden:
 
    arrays
-   maps
+   geom_funcs
    types
    examples/index
 

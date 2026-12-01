@@ -1,12 +1,13 @@
 """
-Binding types and None to a Map: specialization and hints, which
-describe the arguments of a Map without checking them.
+Binding types and None to a geometric function: specialization and
+hints, which describe the arguments of a geometric function without
+checking them.
 """
 import pytest
 
 from kingdon import Algebra, Bireflection, Bivector, EVector, MultiVector, Point, Trivector, Vector
 
-from .maps_helpers import same, sample
+from .geom_funcs_helpers import same, sample
 
 
 def add_f(alg, symbolic=True, calls=None):
@@ -65,7 +66,7 @@ def test_none_and_multivector_skip_an_unhinted_argument(alg):
     assert repr(f(None, Vector)) == repr(f(MultiVector, Vector)) == 'f(MultiVector, Vector, MultiVector)'
 
 
-def test_map_prints_its_arguments_and_only_a_declared_output_type(alg, x, y, z):
+def test_geom_func_prints_its_arguments_and_only_a_declared_output_type(alg, x, y, z):
     f = add_f(alg)
     f(x, y, z)
     assert repr(f) == 'f(MultiVector, MultiVector, MultiVector)'
@@ -77,7 +78,7 @@ def test_map_prints_its_arguments_and_only_a_declared_output_type(alg, x, y, z):
     assert repr(g) == 'g(Vector, Bivector) -> Vector'
 
 
-def test_repr_of_a_map_never_compiles(alg):
+def test_repr_of_a_geom_func_never_compiles(alg):
     calls = []
     m = add_f(alg, calls=calls)(Vector, Vector, Bivector)
     compiled = len(calls)
@@ -85,7 +86,7 @@ def test_repr_of_a_map_never_compiles(alg):
     assert len(calls) == compiled
 
 
-def test_empty_call_returns_the_map(alg):
+def test_empty_call_returns_the_geom_func(alg):
     for f in (add_f(alg), alg.gp, alg.neg):
         assert f() is f
 
@@ -129,7 +130,7 @@ def test_specialization_is_memoized(alg):
     assert f(Vector) is f(Vector)
 
 
-def test_specialization_shares_the_compile_cache_of_the_map_it_narrows(alg, x, y, z):
+def test_specialization_shares_the_compile_cache_of_the_geom_func_it_narrows(alg, x, y, z):
     calls = []
     f = add_f(alg, calls=calls)
     f(Vector, Vector, Bivector)(x, y, z)

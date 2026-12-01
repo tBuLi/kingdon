@@ -1,10 +1,10 @@
-Maps
-====
+Geometric functions
+===================
 
 Algebra operations and functions decorated with :meth:`~kingdon.algebra.Algebra.add_operator`
-are Maps. Call a Map with multivectors to evaluate it, with types to specialize it,
-or with a mixture of values and open arguments to curry it. See :doc:`../maps`
-for examples of binding and composing Maps, and :doc:`../workings` for the
+are geometric functions. Call a geometric function with multivectors to evaluate it, with types to specialize it,
+or with a mixture of values and open arguments to curry it. See :doc:`../geom_funcs`
+for examples of binding and composing geometric functions, and :doc:`../workings` for the
 implementation of code generation.
 
 .. currentmodule:: kingdon.operator_dict
@@ -13,5 +13,5 @@ implementation of code generation.
    :toctree: generated/
    :nosignatures:
 
-   Map
+   GeometricFunction
    AlgebraError

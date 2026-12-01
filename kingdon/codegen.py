@@ -245,18 +245,19 @@ def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None,
 
 def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:
     """
-    The entries of the kernel of the multilinear map that :code:`exprs`
-    represent after coefficient extraction, or
-    :code:`None` if they are not multilinear in their inputs.
+    The entries of the kernel of the extensor that :code:`exprs`
+    represent after coefficient extraction, or :code:`None` if they are
+    not multilinear in their inputs.
 
-    This is how :attr:`~kingdon.operator_dict.Map.kernel` finds where
-    each curried coefficient belongs, and whether a Map has a kernel at
-    all. A term is an entry of the kernel, at the position that its
-    symbol of each input has on the axis of that input. A term without a
-    symbol of an input belongs to the fixed component of that input,
-    divided by the fixed value, so multilinear means multilinear in
-    homogeneous coordinates. An input with two fixed components has no
-    single position for such a term, and the first one gets it.
+    This is how :attr:`~kingdon.operator_dict.GeometricFunction.kernel`
+    finds where each curried coefficient belongs, and whether a
+    geometric function has a kernel at all. A term is an entry of the
+    kernel, at the position that its symbol of each input has on the
+    axis of that input. A term without a symbol of an input belongs to
+    the fixed component of that input, divided by the fixed value, so
+    multilinear means multilinear in homogeneous coordinates. An input
+    with two fixed components has no single position for such a term,
+    and the first one gets it.
 
     :param names: the names of the coefficients.
     :param axes: for each input, the position of each of its symbols on

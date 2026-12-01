@@ -110,13 +110,13 @@ to (an even permutation of) a basis blade of the algebra.
 Orientation is a property of the *basis*, set with the :code:`basis` argument of
 :class:`~kingdon.algebra.Algebra`, not of an individual type.
 
-Map internals
--------------
+Geometric function internals
+----------------------------
 
-Every operator is a :class:`~kingdon.operator_dict.Map`, see :doc:`maps`.
-A root Map and its specializations share a cache of map identities for specialization, composition and outermorphism.
+Every operator is a :class:`~kingdon.operator_dict.GeometricFunction`, see :doc:`geom_funcs`.
+A root geometric function and its specializations share a cache, so specialization, composition and outermorphism give the same geometric function object each time.
 The compiled code and symbolic factors belong to its operator dict, :class:`~kingdon.operator_dict.OperatorDict`.
-A Map also has one entry for each argument of the Python function that defines the Map: the declared type of an open argument, or the value of a curried argument.
+A geometric function also has one entry for each argument of the Python function that defines it: the declared type of an open argument, or the value of a curried argument.
 
 The operator dict holds the defining Python function and keeps the generated code for each set of input types and keys.
 The code generator of the operator dict, :code:`code_generator`, makes the code.
@@ -163,33 +163,33 @@ Thus, :code:`f(x)` in a loop only calculates the curried coefficients, and compi
 The kernel uses the same symbolic pass, for the whole layout of the declared types.
 :func:`~kingdon.codegen.kernel_entries` finds the position of each curried coefficient in the kernel from the symbols that the curried coefficient multiplies.
 This symbolic pass always uses kingdon's own symbols.
-Thus, every multilinear map has a kernel, with each of the three code generators.
+Thus, every extensor has a kernel, with each of the three code generators.
 
 Only zeros that follow from the algebra and from the input types and keys disappear from the generated code.
 A curried value that is zero by chance does not make the generated code shorter.
 
 With the recording code generator or the direct code generator, currying does not factor the symbolic pass.
-Currying is then a partial application: the Map keeps the curried values, and gives the curried values to the generated code at each call.
-In all other respects, the Map is the same.
+Currying is then a partial application: the geometric function keeps the curried values, and gives the curried values to the generated code at each call.
+In all other respects, the geometric function is the same.
 
-Map operands bring their own arguments, except in a sum
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Geometric function operands bring their own arguments, except in a sum
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In a composition, each Map operand brings its own open arguments.
+In a composition, each operand that is a geometric function brings its own open arguments.
 Thus, :code:`f * g` is :code:`(a, b) -> f(a) * g(b)`.
 
-The exception is :code:`add` and :code:`sub` of two Maps.
-In a sum or a difference, the two Maps share their open arguments.
+The exception is :code:`add` and :code:`sub` of two geometric functions.
+In a sum or a difference, the two operands share their open arguments.
 Thus, :code:`f + g` is :code:`(a) -> f(a) + g(a)`.
-Only the built-in addition and subtraction Maps bind their operands this way.
+Only the built-in addition and subtraction operators bind their operands this way.
 
-This asymmetry keeps multilinear maps multilinear:
+This asymmetry makes a product or sum of extensors an extensor:
 
 - If :code:`f * g` shared the open arguments, :code:`f * g` would be quadratic.
-- If :code:`f + g` did not share the open arguments, :code:`f + g` would be like :code:`a + b`, which is not multilinear.
+- If :code:`f + g` did not share the open arguments, :code:`f + g` would be like :code:`a + b`, which is not an extensor.
 
 In both cases, the result would have no kernel.
 
-A unary operation on a Map, such as :code:`-f` or :code:`f.inv()`, is reserved for that operation on the Map itself, as in linear algebra.
+A unary operation on a geometric function, such as :code:`-f` or :code:`f.inv()`, is reserved for that operation on the geometric function itself, as in linear algebra.
 Such an operation raises an error until kingdon implements the operation.
 Thus, adding the operation later breaks no code.

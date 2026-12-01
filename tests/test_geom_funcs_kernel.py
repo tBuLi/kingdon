@@ -1,5 +1,5 @@
 """
-Multilinearity, the kernel and the shape of a Map.
+Multilinearity, the kernel and the shape of a geometric function.
 
 The kernel's values have shape (n_out, *inputs, *batch) and its multivector shape is (*inputs, *batch).
 Input axes follow the layout of the input type, fixed components included, while the output axis covers only free components.
@@ -10,7 +10,7 @@ import pytest
 from kingdon import Algebra, Bireflection, Bivector, MultiVector, Point, Vector
 
 from . import test_array
-from .maps_helpers import fails_loudly, ismultilinear, same, sample
+from .geom_funcs_helpers import fails_loudly, isextensor, same, sample
 
 xp = test_array.xp
 
@@ -54,23 +54,23 @@ def coefficients(mv, keys):
     return [getattr(mv, mv.algebra.bin2canon[key]) for key in keys]
 
 
-def test_only_a_map_that_is_linear_in_each_open_argument_has_a_kernel(alg, f):
+def test_only_an_extensor_has_a_kernel(alg, f):
     """ The constant term keeps every degree below two, and a kernel would silently lose it. """
     @alg.add_operator(symbolic=True)
     def affine(a, b):
         return a * b + 1
 
-    assert ismultilinear(f) is True
+    assert isextensor(f) is True
     for m in (alg.add, alg.square, alg.inv, affine):
-        assert ismultilinear(m) is False
+        assert isextensor(m) is False
 
 
 def test_curried_arguments_do_not_count_towards_multilinearity(vga3d):
     x = sample(vga3d.vector)
-    assert ismultilinear(vga3d.sw(sample(vga3d.bireflection))) is True
-    assert ismultilinear(vga3d.sw(Bireflection, Vector)) is False
-    assert ismultilinear(vga3d.div(None, x)) is True
-    assert ismultilinear(vga3d.div(x)) is False
+    assert isextensor(vga3d.sw(sample(vga3d.bireflection))) is True
+    assert isextensor(vga3d.sw(Bireflection, Vector)) is False
+    assert isextensor(vga3d.div(None, x)) is True
+    assert isextensor(vga3d.div(x)) is False
 
 
 def test_errors_from_the_symbolic_pass_propagate(alg):
@@ -90,7 +90,7 @@ def test_multilinearity_is_checked_only_when_the_kernel_is_asked_for(alg):
     m = nonlinear(Vector)
     m(sample(alg.vector))
     assert len(calls) == 1
-    assert ismultilinear(m) is False
+    assert isextensor(m) is False
 
 
 def test_kernel_is_a_multivector_of_the_output_type_with_one_axis_per_input(f):
@@ -99,7 +99,7 @@ def test_kernel_is_a_multivector_of_the_output_type_with_one_axis_per_input(f):
     assert k.shape == (2, 2, 1)
 
 
-def test_kernel_entries_equal_the_map_on_basis_blades(vga3d):
+def test_kernel_entries_equal_the_extensor_on_basis_blades(vga3d):
     m = vga3d.gp(Vector, Bivector)
     k = m.kernel
     for i, e_i in enumerate(basis(vga3d, vga3d.vector)):
@@ -113,7 +113,7 @@ def test_rotation_kernel_matches_a_hand_calculation(alg):
     assert np.allclose(alg.sw(alg.bireflection(e=r, e12=s), Vector).kernel.values(), [[K0, K1], [-K1, K0]])
 
 
-def test_kernel_with_a_curried_denominator_equals_the_map_on_basis_blades(vga3d):
+def test_kernel_with_a_curried_denominator_equals_the_extensor_on_basis_blades(vga3d):
     x = sample(vga3d.vector)
     k = vga3d.div(None, x).kernel
     for i, e_i in enumerate(basis(vga3d, vga3d.multivector)):
@@ -135,7 +135,7 @@ def test_kernel_keeps_the_batch_of_an_unused_argument(alg):
     def vector_part(x: Bivector[4], y: Vector):
         return (x + y).grade(1)
 
-    with pytest.raises(TypeError, match='not multilinear'):
+    with pytest.raises(TypeError, match='not an extensor'):
         vector_part.kernel
     bound = vector_part(alg.bivector(np.full((1, 4, 3, 5), np.nan)))
     k = bound.kernel
@@ -165,7 +165,7 @@ def test_kernel_broadcasts_surviving_coefficients_to_the_whole_batch(alg):
     np.testing.assert_array_equal(k.values(), np.broadcast_to(expected, (2, 2, 5, 3)))
 
 
-def test_kernel_of_a_zero_map_has_the_shape_of_its_inputs():
+def test_kernel_of_a_zero_extensor_has_the_shape_of_its_inputs():
     R4 = Algebra(4)
     k = R4.sp(Vector, Bivector).kernel
     assert k.shape == (4, 6)
@@ -199,7 +199,7 @@ def test_kernel_output_axis_covers_only_free_components(pga3d):
     assert same(M(p), T >> p)
 
 
-def test_kernel_of_a_map_that_is_not_multilinear_raises_type_error(alg):
+def test_kernel_of_a_geom_func_that_is_not_an_extensor_raises_type_error(alg):
     with pytest.raises(TypeError):
         alg.add.kernel
 
@@ -209,7 +209,7 @@ def test_list_returning_operators_raise_on_kernel(alg, f):
     def list_gp(a, b) -> list[MultiVector]:
         return [a * b, b * a]
 
-    assert ismultilinear(f) is True
+    assert isextensor(f) is True
     m = list_gp(Vector, Vector)
     with fails_loudly():
         m.kernel
@@ -228,7 +228,7 @@ def test_non_broadcastable_curried_arguments_raise_at_currying(alg, f):
         f(x, y)
 
 
-def test_curried_map_in_a_large_algebra_keeps_its_kernel():
+def test_curried_extensor_in_a_large_algebra_keeps_its_kernel():
     alg = Algebra(7)
 
     @alg.add_operator(symbolic=True)
@@ -245,6 +245,6 @@ def test_multilinear_is_in_homogeneous_coordinates_for_types_with_a_fixed_compon
     """ A fixed component counts as the one factor of its argument, so what is affine in the free components of a Point is linear in its layout. """
     pga2d = Algebra.fromname('2DPGA')
     for m in (pga2d.gp, pga2d.div, pga2d.add, pga2d.sub):
-        assert ismultilinear(m(Point, Point)) is True
-    assert ismultilinear(pga2d.add) is False
-    assert ismultilinear(pga2d.add(Vector, Vector)) is False
+        assert isextensor(m(Point, Point)) is True
+    assert isextensor(pga2d.add) is False
+    assert isextensor(pga2d.add(Vector, Vector)) is False

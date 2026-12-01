@@ -1,4 +1,4 @@
-""" String hints become the types they name, evaluated in the module of the function. That a hint narrows is ticket 03, in test_maps_binding. """
+""" String hints become the types they name, evaluated in the module of the function. That a hint narrows is ticket 03, in test_geom_funcs_binding. """
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -6,7 +6,7 @@ import pytest
 
 from kingdon import Algebra, MultiVector, stack
 
-from .maps_helpers import same, sample
+from .geom_funcs_helpers import same, sample
 
 if TYPE_CHECKING:
     from decimal import Decimal as OnlyForTypeCheckers

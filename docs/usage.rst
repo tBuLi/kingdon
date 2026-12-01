@@ -240,8 +240,8 @@ Operators
 
 .. include:: _operators.rst.inc
 
-The built-in operator Maps can be specialized for types, curried and composed.
-See :doc:`maps`.
+The built-in operators are geometric functions, which can be specialized for types, curried and composed.
+See :doc:`geom_funcs`.
 
 
 Graphing using :code:`ganja.js`
