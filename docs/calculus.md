@@ -39,7 +39,7 @@ $$
 
 `alg.derivative(Vector)` creates a differential operator belonging to `alg`. It selects the first open argument for vector differentiation and leaves its value open. Use `alg.derivative(None, Vector)` for the second open argument. Other arguments and the output may be arbitrary multivectors.
 
-The algebra supplies the frame and handles degenerate directions. In 3D projective geometric algebra, the full `Vector` space includes the null direction $e_0$. The Euclidean subtype `EVector` spans $e_1,e_2,e_3$, which form their own reciprocal frame. For an identity function `I` on that algebra, both `pga.derivative(EVector) * I` and `pga.derivative(Vector) * I(EVector)` differentiate along those three directions and give the scalar 3 at each Euclidean vector. The specialization `I(EVector)` declares which coordinates may vary.
+The algebra supplies the frame and handles degenerate directions. In 3D projective geometric algebra, the full `Vector` space includes the null direction $e_0$. The Euclidean subtype `EVector` spans $e_1,e_2,e_3$, which form their own reciprocal frame. For an identity function `I` on that algebra, both `pga.derivative(EVector) * I` and `pga.derivative(Vector) * I(EVector)` differentiate along those three directions and give the scalar 3 at each Euclidean vector.
 
 The derivative acts as a grade-1 operand. Choose the geometric (`*`), inner (`|`), or outer (`^`) product and put the derivative on the desired side. For `Dx = alg.derivative(Vector)`, let $L_i=df_x(e_i)$ for a unary function $f$, with frame $e_i$ and reciprocal frame $e^i$. For any of the three products $\star$,
 

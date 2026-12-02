@@ -90,6 +90,7 @@ def test_equality(xp):
     assert x != alg.vector(e1=values[0])
     assert alg.vector(e1=values[0], e2=0 * values[1]) == alg.vector(e1=values[0])
     assert x != 1
+    assert alg.scalar(e=values[0]) == values[0]
 
 
 @pytest.mark.parametrize('signature', [(2, 0, 0), (1, 1, 0), (1, 0, 1)])

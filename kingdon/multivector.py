@@ -108,9 +108,12 @@ class MultiVector(metaclass=MultiVectorType):
         """
         Exact equality of the coefficients, reducing array coefficients to a single boolean.
         A blade missing on one side is zero there, and the fixed values of a type count as coefficients, so multivectors of different types can be equal.
+        Anything that is not a multivector is a scalar, as in the binary operators.
         """
+        if isinstance(other, type):
+            return NotImplemented  # An instance can never be equal to a type.
         if not isinstance(other, MultiVector):
-            return NotImplemented
+            other = Scalar.fromkeysvalues(self.algebra, (0,), [other])
         if self.algebra != other.algebra or self._values_shape() != other._values_shape():
             return False
 
