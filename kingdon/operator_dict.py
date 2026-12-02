@@ -33,7 +33,6 @@ from collections.abc import Mapping, Callable, Iterable
 from functools import wraps, cache, cached_property, partial, reduce
 import inspect
 import itertools
-from numbers import Number
 
 import numpy as np
 
@@ -617,23 +616,16 @@ class DifferentialOperator:
         function, algebra, operator, count = self.function, f.algebra, f.operator, len(f.arguments)
         positions = tuple(f._open_positions[p] for p in self.positions)
         types = tuple(f.arguments[p] if issubclass(f.arguments[p], t) else t for p, t in zip(positions, (a for a in function.arguments if isinstance(a, MultiVectorType))))
-        keys = [t.sanitize_keys_grades(algebra, grades=(1,), full_layout=False) for t in types]
+        frames = [[(t.fromkeysvalues(algebra, keys, [int(k == key) for k in keys]), algebra.reciprocal_frame[key.bit_length() - 1]) for key in keys] for t, keys in ((t, t.sanitize_keys_grades(algebra, grades=(1,), full_layout=False)) for t in types)]
+        directional = _cached(f._geometric_functions, ('directional', positions, types), lambda: _geometric_function_of(algebra, 'directional', lambda *mvs: _differentiate(operator.codegen, mvs[:count], zip(positions, mvs[count:])), [*operator.codegen_input_types.values(), *types], **_codegen_options(operator)))
 
         def derivative(*mvs):
-            """
-            The differential of the operator along a symbolic vector for
-            each derivative, in one pass. Summed over the frame of each,
-            the coefficient of a frame vector in it times the reciprocal
-            vector in the placeholder.
-            """
-            names = [{key: f'__direction{next(_parameter_ids)}__' for key in k} for k in keys]
-            directions = (ops.dict_to_multivector({key: RationalPolynomial.fromname(name) for key, name in symbols.items()}, algebra) for symbols in names)
-            differential = _differentiate(operator.codegen, mvs[:count], zip(positions, directions))
+            """ The sum over the frame of each derivative of its reciprocal vector in the placeholder times the compiled mixed differential along the frame vector. """
             terms = []
-            for frame in itertools.product(*(symbols.items() for symbols in names)):
+            for frame in itertools.product(*frames):
                 curried = iter(mvs[count:])
-                coefficient = function.operator.codegen(*_with_curried(function, (algebra.reciprocal_frame[key.bit_length() - 1] for key, _ in frame), lambda _: next(curried)))
-                variation = _at_zero(differential, [name for _, name in frame])
+                coefficient = function.operator.codegen(*_with_curried(function, (r for _, r in frame), lambda _: next(curried)))
+                variation = directional(*mvs[:count], *(e for e, _ in frame))
                 terms.append(product(variation, coefficient) if right else product(coefficient, variation))
             return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
@@ -671,42 +663,31 @@ def _bind_differential_operator(f: GeometricFunction, args):
     return DifferentialOperator(function, positions, d.value)
 
 
-# A nested differential needs parameters of its own.
-_parameter_ids = itertools.count()
-
-
 def _differentiate(function, mvs, directions):
     """
-    The mixed derivative at zero of :code:`function(*mvs)` in one
-    parameter for each (position, direction) pair, which moves the
-    argument in that position along that direction.
+    The mixed differential of :code:`function(*mvs)` along each
+    (position, direction) pair, from one evaluation on hyper-dual
+    coefficients: the bivectors :math:`e_{2j} e_{2j+1}` of a null
+    algebra commute and square to zero, so the coefficient of their
+    product is the mixed derivative.
     """
-    inputs, parameters = list(mvs), []
-    for position, direction in directions:
-        parameters.append(f'__direction{next(_parameter_ids)}__')
-        t = RationalPolynomial.fromname(parameters[-1])
-        inputs[position] = ops.add(inputs[position], direction.map(lambda v: v * t))
-    return _at_zero(function(*inputs), parameters)
+    directions = list(directions)
+    dual = _dual_algebra(len(directions))
+
+    def lift(mv, key=0):
+        return type(mv).fromkeysvalues(mv.algebra, mv.keys(), [dual.mvtype.fromkeysvalues(dual, (key,), [v], raw=True) for v in mv.values()], raw=True)
+
+    inputs = [lift(mv) for mv in mvs]
+    for j, (position, direction) in enumerate(directions):
+        inputs[position] = ops.add(inputs[position], lift(direction, 3 << 2 * j))
+    result, top = function(*inputs).asmvtype(), (1 << 2 * len(directions)) - 1
+    return ops.dict_to_multivector({k: dict(v.items()).get(top, 0) if isinstance(v, MultiVector) else 0 for k, v in result.items()}, result.algebra)
 
 
-def _at_zero(mv, parameters):
-    """The mixed derivative of a multivector in all the parameters, at zero."""
-    return ops.dict_to_multivector({k: _coefficient_at_zero(v, parameters) for k, v in mv.asmvtype().items()}, mv.algebra)
-
-
-def _coefficient_at_zero(coefficient, parameters):
-    if isinstance(coefficient, Number):
-        return 0
-    if not isinstance(coefficient, RationalPolynomial):
-        raise TypeError(f'Cannot differentiate a symbolic coefficient of type {type(coefficient).__name__}.')
-    # Fractional powers may carry their operand inside an opaque polynomial variable.
-    if any(t in factor and factor != t for t in parameters
-           for part in (coefficient.numer, coefficient.denom)
-           for monomial in part.args for factor in monomial[1:] if isinstance(factor, str)):
-        raise TypeError('Cannot differentiate an opaque expression containing the variation.')
-    for t in parameters:
-        coefficient = coefficient.diff(t)
-    return RationalPolynomial(*(part.collect(set(parameters)).get((), 0) for part in (coefficient.numer, coefficient.denom)))
+@cache
+def _dual_algebra(count):
+    from kingdon.algebra import Algebra
+    return Algebra(r=2 * count)
 
 
 def _print_template(operator: OperatorDict) -> str:
