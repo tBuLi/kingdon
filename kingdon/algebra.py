@@ -349,17 +349,15 @@ class Algebra:
         selected = [(i, arg) for i, arg in enumerate(arguments) if arg is not None]
         if len(selected) != 1:
             raise TypeError('Select one vector argument to differentiate.')
-        position, argument = selected[0]
-        if isinstance(argument, MultiVector):
-            if argument.algebra != self:
+        (position, argument), = selected
+        value = argument if isinstance(argument, MultiVector) else None
+        if value is not None:
+            if value.algebra != self:
                 raise AlgebraError('The derivative and its argument belong to different algebras.')
-            vector_type = type(argument) if isinstance(argument, Vector) else Vector
-            if not isinstance(argument, Vector) and argument.grades != (1,):
-                raise TypeError('The selected derivative argument must be a vector.')
-            return DifferentialOperator(self._vector_derivative(vector_type), (position,), argument)
+            argument = Vector if value.grades == (1,) and not isinstance(value, Vector) else type(value)
         if not isinstance(argument, MultiVectorType) or not issubclass(argument, Vector):
-            raise TypeError('The selected derivative argument must be a vector type.')
-        return DifferentialOperator(self._vector_derivative(argument), (position,))
+            raise TypeError('The selected derivative argument must be a vector or a vector type.')
+        return DifferentialOperator(self._vector_derivative(argument), (position,), value)
 
     @cached_property
     def _vector_derivative(self) -> GeometricFunction:
