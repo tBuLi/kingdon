@@ -92,3 +92,9 @@ The extension of an extensor from vectors to vectors to all grades, such that `f
 **Symbolic pass**:
 One run of the Python function that defines a geometric function, on symbolic multivectors of given input types and keys. The result is the output of the geometric function, with the output type and layout resolved. Evaluation, currying and kernel extraction share a pass when they use the same symbols, input types, keys and unrolled dimensions. Currying and kernel extraction use Kingdon's own symbols. For the kernel, this symbolic pass is for the whole layout of the declared types. A composition and an outermorphism are geometric functions with a new defining Python function. The symbolic pass of this new Python function runs the defining Python functions of the operands.
 _Avoid_: symbolic run
+
+**Simplicial derivative**:
+The **differential operator** formed by wedging the vector derivatives of independent vector arguments in reverse argument order and dividing by the factorial of their number.
+
+**Constant coefficient of a differential operator**:
+A value held fixed when the **differential operator** acts on a **geometric function**. A multivector coefficient retains its position in each product.

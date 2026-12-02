@@ -1,6 +1,6 @@
 # Geometric calculus
 
-This proposed API differentiates a Kingdon geometric function directly from its definition.
+This API differentiates a Kingdon geometric function directly from its definition.
 
 ## Differentials
 
@@ -92,3 +92,49 @@ assert ((Dy * Dx) * F)(x, y) == (Dy * (Dx * F))(x, y) == 9
 ```
 
 [Hestenes & Sobczyk, *Clifford Algebra to Geometric Calculus*, §§2-1–2-3](../refs/Hestenes-Sobczyk-1984-Clifford-Algebra-to-Geometric-Calculus.pdf)
+
+## Simplicial derivative
+
+For independent vector arguments, wedge their vector derivatives in reverse argument order and divide by the factorial of the number of arguments. The quotient is a reusable differential operator. For a simplicial variable and its derivative, Hestenes and Sobczyk give
+
+$$
+a_{(r)}=a_1\wedge\cdots\wedge a_r,\qquad
+\partial_{(r)}=\frac{1}{r!}\partial_{a_r}\wedge\cdots\wedge\partial_{a_1},
+\qquad \partial_{(r)}a_{(r)}=\binom{n}{r}.
+$$
+
+In Euclidean 3-space the following acceptance example checks operand order and normalization.
+
+```python
+@alg.add_operator(symbolic=True)
+def area(a, b):
+    return a ^ b
+
+Da = derivative(Vector)
+Db = derivative(None, Vector)
+S = (Db ^ Da) / 2
+assert ((Da ^ Da) * area)(x, y) == 0
+assert ((Db ^ Da) * area)(x, y) == 6
+assert ((Da ^ Db) * area)(x, y) == -6
+assert (S * area)(x, y) == 3
+```
+
+### Directional Derivative
+
+For a fixed vector `a` and `D = derivative(Vector)`, the inner product `a | D` is the directional derivative operator. Acting on any differentiable unary geometric function of a vector argument gives its differential evaluated on `a`:
+
+$$
+(a\cdot D)F(x)=\sum_i(a\cdot e^i)\,dF_x(e_i)=dF_x(a).
+$$
+
+For the square and identity functions in Euclidean 3-space, the API gives
+
+```python
+@alg.add_operator(symbolic=True)
+def identity(x):
+    return x
+
+assert ((a | D) * q)(x) == q.differential(x)(a) == a * x + x * a
+assert ((a * D) * identity)(x) == 3 * a
+assert ((D * a) * identity)(x) == -a
+```
