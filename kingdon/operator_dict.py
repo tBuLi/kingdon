@@ -32,6 +32,7 @@ from dataclasses import dataclass, field, replace
 from collections.abc import Mapping, Callable, Iterable
 from functools import wraps, cache, cached_property, partial, reduce
 import inspect
+import itertools
 from numbers import Number
 
 import numpy as np
@@ -529,20 +530,11 @@ class GeometricFunction:
         """Differentiate once at each supplied value, leaving its position open for a variation."""
         if len(values) > self.arity:
             raise TypeError(f'{self!r} has only {self.arity} open arguments.')
-        result = self
-        for position, value in zip(self._open_positions, values):
-            if value is None:
-                continue
-            base = _bind_argument(self.algebra, self.arguments[position], value)
-            root = result._directional_function(position)
-            result = _with_arguments(root, (*result.arguments, base))
-        if result is self:
+        supplied = {p: v for p, v in zip(self._open_positions, values) if v is not None}
+        if not supplied:
             raise TypeError('Supply a value in at least one argument to differentiate.')
-        return result
-
-    def _directional_function(self, position):
-        return _cached(self._geometric_functions, ('differential', position),
-                       lambda: _differential(self.operator, position))
+        root = _cached(self._geometric_functions, ('differential', tuple(supplied)), lambda: _differential(self.operator, tuple(supplied)))
+        return _with_arguments(root, (*self.arguments, *(_bind_argument(self.algebra, self.arguments[p], v) for p, v in supplied.items())))
 
     @cached_property
     def outermorphism(self) -> GeometricFunction:
@@ -572,175 +564,163 @@ class GeometricFunction:
 
 @dataclass(frozen=True)
 class DifferentialOperator:
-    """A vector derivative or a product of differential operators on open arguments."""
-    algebra: Algebra = field(hash=False, repr=False)
-    position: int | None = None
-    vector_type: MultiVectorType | None = None
+    """
+    A linear operator in vector derivatives. Its :attr:`function` is
+    multilinear in one open vector placeholder per derivative, which
+    differentiates the open argument of the operand at the same index
+    of :attr:`positions`. With a :attr:`value`, the first of those
+    arguments is then curried to it.
+
+    For example, the simplicial derivative of two vector arguments::
+
+        >>> Dx = alg.derivative(Vector)
+        >>> Dy = alg.derivative(None, Vector)
+        >>> S = (Dy ^ Dx) / 2
+        >>> S.function
+        div(op(D(Vector), D(Vector)), <curried Scalar>)
+        >>> S.positions
+        (1, 0)
+
+    Its first placeholder differentiates the second open argument of
+    the operand, and its second placeholder the first.
+    """
+    function: GeometricFunction
+    positions: tuple[int]
     value: MultiVector | None = None
-    composition: tuple = ()
-    scale: object = None
-    coefficients: tuple = ()
 
     __array_priority__ = MultiVector.__array_priority__
-
-    def _scaled(self, factor):
-        if factor is None:
-            return self
-        return replace(self, scale=factor if self.scale is None else self.scale * factor)
-
-    def _combine(self, product, other, right=False):
-        if isinstance(other, (GeometricFunction, MultiVector, DifferentialOperator)) and other.algebra != self.algebra:
-            raise AlgebraError('Differential operator operands belong to different algebras.')
-        if isinstance(other, GeometricFunction):
-            return self.apply(other, product, right)
-        if isinstance(other, MultiVector):
-            other = DifferentialOperator(self.algebra, coefficients=(other,))
-        elif isinstance(other, DifferentialOperator):
-            if self.value is not None or other.value is not None:
-                raise TypeError('Compose derivatives on open arguments before supplying values.')
-        else:
-            if product is ops.gp and not isinstance(other, (MultiVectorType, NoneType)):
-                return self._scaled(other)
-            return NotImplemented
-
-        left, rhs = (other, self) if right else (self, other)
-        composition = (replace(left, value=None, scale=None, coefficients=()), product,
-                       replace(rhs, value=None, scale=None, coefficients=()))
-        combined = DifferentialOperator(self.algebra, position=self.position if self.value is not None else None, value=self.value,
-                                        composition=composition, coefficients=left.coefficients + rhs.coefficients)
-        return combined._scaled(self.scale)._scaled(other.scale)
-
-    def __truediv__(self, scalar):
-        if isinstance(scalar, (DifferentialOperator, GeometricFunction, MultiVectorType, MultiVector)):
-            return NotImplemented
-        return self._scaled(1 / scalar)
-
     __mul__ = MultiVector.gp
     __rmul__ = MultiVector.__rmul__
     __or__ = MultiVector.ip
     __xor__ = MultiVector.op
+    __truediv__ = MultiVector.div
 
-    def apply(self, function, product, right):
-        if self.scale is not None:
-            return replace(self, scale=None).apply(function, product, right) * self.scale
+    @property
+    def algebra(self):
+        return self.function.algebra
+
+    def _apply(self, f: GeometricFunction, product, right):
         if self.value is not None:
-            opened = replace(self, value=None).apply(function, product, right)
-            return opened(*(None,) * self.position, self.value)
-
-        declarations = tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments)
-        operator = replace(self, coefficients=()) if self.coefficients else self
-        key = ('derivative', operator, declarations, product, right)
-        root, selections = _cached(function._geometric_functions, key,
-                                   lambda: operator._contract(function, product, right, len(self.coefficients)))
-        arguments = list(function.arguments)
-        for position, vector_type in selections:
-            arguments[position] = vector_type
-        arguments.extend(_bind_argument(function.algebra, function.algebra.mvtype, c) for c in self.coefficients)
-        return _with_arguments(root, tuple(arguments))
-
-    def _frame(self, function, coefficient_indices):
-        """Positions to differentiate and the ordered reciprocal product for each tuple of directions."""
-        if self.composition:
-            left, product, right = self.composition
-            ls, left_frame = left._frame(function, coefficient_indices)
-            rs, right_frame = right._frame(function, coefficient_indices)
-
-            def frame(coefficients):
-                left_terms, right_terms = left_frame(coefficients), right_frame(coefficients)
-                return [(rd + ld, factor) for ld, l in left_terms for rd, r in right_terms
-                        if (factor := product(l, r)).keys()]
-
-            return rs + ls, frame
-
-        if self.position is None:
-            # Coefficients introduce no derivative direction. Their values are
-            # curried after contraction so compilations are shared across values.
-            index = next(coefficient_indices)
-            return [], lambda coefficients: [((), coefficients[index])]
-
-        if self.position >= function.arity:
-            raise TypeError(f'{function!r} has only {function.arity} open arguments.')
-        position = function._open_positions[self.position]
-        declared = function.arguments[position]
-        vector_type = declared if issubclass(declared, self.vector_type) else self.vector_type
-        keys = vector_type.sanitize_keys_grades(self.algebra, grades=(1,), full_layout=False)
-        # Algebra.frame is ordered by bit index, including for custom blade orderings.
-        axes = [key.bit_length() - 1 for key in keys]
-        frame = [((self.algebra.frame[i].asmvtype(),), self.algebra.reciprocal_frame[i].asmvtype()) for i in axes]
-        return [(position, vector_type)], lambda coefficients: frame
-
-    def _contract(self, function, product, right, num_coefficients):
-        algebra = function.algebra
-        selections, frame = self._frame(function, iter(range(num_coefficients)))
-        directional = function
-        count = len(function.arguments)
-        bases = list(range(count))
-        variations = []
-        for position, _ in selections:
-            base = bases[position]
-            variations.append(base)
-            # Each differential appends its base value. Differentiate that value on a repeated axis.
-            bases[position] = len(directional.arguments)
-            directional = directional._directional_function(base)
-
-        def contraction(*mvs):
-            result = ops.dict_to_multivector({}, algebra)
-            for directions, reciprocal in frame(mvs[count:]):
-                inputs = list(mvs[:count])
-                for pos, basis in zip(variations, directions):
-                    inputs.append(inputs[pos])
-                    inputs[pos] = basis
-                variation = directional.operator(*inputs)
-                term = product(variation, reciprocal) if right else product(reciprocal, variation)
-                result = ops.add(result, term)
-            return result
-
-        operands = (_print_template(function.operator), 'D' + 'D'.join(str(i) for i, _ in reversed(selections)))
-        template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
-        hints = [*function.operator.codegen_input_types.values(), *([algebra.mvtype] * num_coefficients)]
-        root = _geometric_function_of(algebra, template, contraction, hints,
-                                      **_codegen_options(function.operator))
-        return root, selections
+            return replace(self, value=None)._apply(f, product, right)(*(None,) * self.positions[0], self.value)
+        if max(self.positions) >= f.arity:
+            raise TypeError(f'{f!r} has only {f.arity} open arguments.')
+        placeholders = tuple(a if isinstance(a, MultiVectorType) else None for a in self.function.arguments)
+        positions = tuple(f._open_positions[p] for p in self.positions)
+        types = tuple(f.arguments[p] if issubclass(f.arguments[p], t) else t for p, t in zip(positions, filter(None, placeholders)))
+        key = 'derivative', id(self.function.operator), placeholders, positions, types, product, right
+        root = _cached(f._geometric_functions, key, lambda: _derivative(f.operator, self.function.operator, placeholders, positions, types, product, right))
+        arguments = list(f.arguments)
+        for p, t in zip(positions, types):
+            arguments[p] = t
+        return _with_arguments(root, (*arguments, *self.function._curried_arguments.values()))
 
 
-def _differential(operator, position):
-    """Build dF with the variation in its original position and the value appended for currying."""
+def _bind_differential_operator(f: GeometricFunction, args):
+    """
+    A product of a differential operator with a multivector or another
+    differential operator is the product of their functions. A product
+    with a geometric function applies the operator to it.
+    """
+    product = f.operator.codegen
+    i = next(i for i, arg in enumerate(args) if isinstance(arg, DifferentialOperator))
+    if len(args) != 2 or product not in (ops.gp, ops.ip, ops.op, ops.div) or (product is ops.div and isinstance(args[1], (DifferentialOperator, GeometricFunction, MultiVectorType))):
+        raise TypeError('Use a geometric, inner or outer product with a differential operator, or divide it by a multivector.')
+    d, other = args[i], args[1 - i]
+    if getattr(other, 'algebra', d.algebra) != d.algebra:
+        raise AlgebraError('Differential operator operands belong to different algebras.')
+    if isinstance(other, GeometricFunction):
+        return d._apply(other, product, right=i == 1)
+    if isinstance(other, DifferentialOperator) and (d.value is not None or other.value is not None):
+        raise TypeError('Compose derivatives on open arguments before supplying values.')
+    operators = [arg for arg in args if isinstance(arg, DifferentialOperator)]
+    function = f(*(arg.function if isinstance(arg, DifferentialOperator) else arg for arg in args))
+    positions = sum((o.positions for o in operators), ())
+    if not isinstance(function, GeometricFunction) or function.arity != len(positions):
+        raise TypeError('A differential operator only multiplies multivectors and other differential operators.')
+    return DifferentialOperator(function, positions, d.value)
+
+
+def _derivative(operator, function, placeholders, positions, types, product, right):
+    """
+    The product of the multilinear :code:`function` of a differential
+    operator with :code:`operator`: it sums over the frame of each
+    derivative, with the reciprocal vector in its placeholder and the
+    mixed differential of :code:`operator` along the frame vectors.
+    """
+    algebra, count = operator.algebra, len(operator.codegen_input_types)
+    frames = [[(algebra.frame[i].asmvtype(), algebra.reciprocal_frame[i].asmvtype()) for i in (key.bit_length() - 1 for key in t.sanitize_keys_grades(algebra, grades=(1,), full_layout=False))] for t in types]
+
+    def derivative(*mvs):
+        terms = []
+        for directions in itertools.product(*frames):
+            reciprocals, coefficients = iter(r for _, r in directions), iter(mvs[count:])
+            coefficient = function.codegen(*(next(coefficients) if p is None else next(reciprocals) for p in placeholders))
+            if coefficient.keys():
+                variation = _differentiate(operator.codegen, mvs[:count], zip(positions, (basis for basis, _ in directions)))
+                terms.append(product(variation, coefficient) if right else product(coefficient, variation))
+        return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
+
+    operands = _print_template(operator), ''.join(f'D{p}' for p in reversed(positions))
+    template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
+    hints = [*operator.codegen_input_types.values(), *(h for h, p in zip(function.codegen_input_types.values(), placeholders) if p is None)]
+    return _geometric_function_of(algebra, template, derivative, hints, **_codegen_options(operator))
+
+
+def _differential(operator, positions):
+    """dF with each variation in its original position and the values to differentiate at appended for currying."""
+    count = len(operator.codegen_input_types)
+
     def differential(*mvs):
-        direction, base = mvs[position], mvs[-1]
-        parameter = '__direction__'
-        t = RationalPolynomial.fromname(parameter)
-        def perturb(x, a):
-            if a.shape:
-                return stack([perturb(xi, ai) for xi, ai in zip(x, a, strict=True)])
-            return ops.add(x, a.map(lambda v: v * t))
-
-        inputs = list(mvs[:-1])
-        inputs[position] = perturb(base, direction)
-        result = operator(*inputs)
-
-        def at_zero(coefficient):
-            if isinstance(coefficient, (list, tuple, np.ndarray)):
-                return [at_zero(entry) for entry in coefficient]
-            if isinstance(coefficient, Number):
-                return 0
-            if not isinstance(coefficient, RationalPolynomial):
-                raise TypeError(f'Cannot differentiate a symbolic coefficient of type {type(coefficient).__name__}.')
-            # Fractional powers may carry their operand inside an opaque polynomial variable.
-            if any(parameter in factor and factor != parameter
-                   for part in (coefficient.numer, coefficient.denom)
-                   for monomial in part.args for factor in monomial[1:] if isinstance(factor, str)):
-                raise TypeError('Cannot differentiate an opaque expression containing the variation.')
-            derivative = coefficient.diff(parameter)
-            numerator = derivative.numer.collect({parameter}).get((), 0)
-            denominator = derivative.denom.collect({parameter}).get((), 0)
-            return RationalPolynomial(numerator, denominator)
-
-        return ops.dict_to_multivector({k: at_zero(v) for k, v in result.asmvtype().items()}, operator.algebra)
+        inputs = list(mvs[:count])
+        for p, base in zip(positions, mvs[count:]):
+            inputs[p] = base
+        return _differentiate(operator.codegen, inputs, [(p, mvs[p]) for p in positions])
 
     hints = list(operator.codegen_input_types.values())
-    template = f'differential({_print_template(operator)}, {{{len(hints)}}}, {position})'
-    return _geometric_function_of(operator.algebra, template, differential, [*hints, hints[position]],
-                                  **_codegen_options(operator))
+    template = f"differential({_print_template(operator)}, {', '.join('{%d}' % (count + i) for i in range(len(positions)))})"
+    return _geometric_function_of(operator.algebra, template, differential, [*hints, *(hints[p] for p in positions)], **_codegen_options(operator))
+
+
+# A nested differential needs parameters of its own.
+_parameter_ids = itertools.count()
+
+
+def _differentiate(function, mvs, directions):
+    """
+    The mixed derivative at zero of :code:`function(*mvs)` in one
+    parameter for each (position, direction) pair, which moves the
+    argument in that position along that direction.
+    """
+    inputs, parameters = list(mvs), []
+    for position, direction in directions:
+        parameters.append(f'__direction{next(_parameter_ids)}__')
+        inputs[position] = _perturb(inputs[position], direction, RationalPolynomial.fromname(parameters[-1]))
+    result = function(*inputs)
+    return ops.dict_to_multivector({k: _at_zero(v, parameters) for k, v in result.asmvtype().items()}, result.algebra)
+
+
+def _perturb(x, a, t):
+    if a.shape:
+        return stack([_perturb(xi, ai, t) for xi, ai in zip(x, a, strict=True)])
+    return ops.add(x, a.map(lambda v: v * t))
+
+
+def _at_zero(coefficient, parameters):
+    """The mixed derivative of a coefficient in all the parameters, at zero."""
+    if isinstance(coefficient, (list, tuple, np.ndarray)):
+        return [_at_zero(entry, parameters) for entry in coefficient]
+    if isinstance(coefficient, Number):
+        return 0
+    if not isinstance(coefficient, RationalPolynomial):
+        raise TypeError(f'Cannot differentiate a symbolic coefficient of type {type(coefficient).__name__}.')
+    # Fractional powers may carry their operand inside an opaque polynomial variable.
+    if any(t in factor and factor != t for t in parameters
+           for part in (coefficient.numer, coefficient.denom)
+           for monomial in part.args for factor in monomial[1:] if isinstance(factor, str)):
+        raise TypeError('Cannot differentiate an opaque expression containing the variation.')
+    for t in parameters:
+        coefficient = coefficient.diff(t)
+    return RationalPolynomial(*(part.collect(set(parameters)).get((), 0) for part in (coefficient.numer, coefficient.denom)))
 
 
 def _print_template(operator: OperatorDict) -> str:
@@ -798,11 +778,8 @@ def _bind_arguments(f: GeometricFunction, *args):
         raise TypeError(f'{f!r} takes {f.arity} arguments, but was given {len(args)}.')
     if any(isinstance(arg, TapeRecorder) for arg in args):
         return _record_on_tape(f, args)
-    for i, arg in enumerate(args):
-        if isinstance(arg, DifferentialOperator):
-            if len(args) != 2 or f.operator.codegen not in (ops.gp, ops.ip, ops.op):
-                raise TypeError('Use a geometric, inner or outer product with a differential operator.')
-            return arg._combine(f.operator.codegen, args[1 - i], right=(i == 1))
+    if any(isinstance(arg, DifferentialOperator) for arg in args):
+        return _bind_differential_operator(f, args)
     if any(isinstance(arg, GeometricFunction) for arg in args):
         return _compose(f, args)
     if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
