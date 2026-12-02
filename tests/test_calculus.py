@@ -2,8 +2,7 @@
 import numpy as np
 import pytest
 
-import kingdon
-from kingdon import Algebra, Vector
+from kingdon import Algebra, EVector, Vector
 
 from .geom_funcs_helpers import same
 
@@ -69,17 +68,36 @@ def test_mixed_differential(vectors):
 
 def test_vector_derivatives_of_product(vectors):
     x, y, _, _ = vectors
-    dx = kingdon.derivative(Vector)
-    dy = kingdon.derivative(None, Vector)
+    dx = alg.derivative(Vector)
+    dy = alg.derivative(None, Vector)
     assert same((dx * product)(x, y), 3 * y)
     assert same((product * dx)(x, y), -y)
     assert same((dy * product)(x, y), -x)
     assert same((product * dy)(x, y), 3 * x)
 
 
+def test_derivative_of_curried_product(vectors):
+    x, y, *_ = vectors
+    d = alg.derivative(Vector)
+    assert d.algebra is alg
+    assert same((d * product(x, None))(y), -x)
+
+
+def test_derivative_on_selected_vector_space(pga3d):
+    @pga3d.add_operator(symbolic=True)
+    def identity(v):
+        return v
+
+    x = pga3d.evector([1, 2, 3])
+    d = pga3d.derivative(Vector)
+    dimension = pga3d.scalar([3])
+    assert same((pga3d.derivative(EVector) * identity)(x), dimension)
+    assert same((d * identity(EVector))(x), dimension)
+
+
 def test_identity_field(vectors):
     x, *_ = vectors
-    d = kingdon.derivative(Vector)
+    d = alg.derivative(Vector)
     assert same((d * identity)(x), alg.scalar([3]))
     assert same((d | identity)(x), alg.scalar([3]))
     assert same((identity | d)(x), alg.scalar([3]))
@@ -88,7 +106,7 @@ def test_identity_field(vectors):
 
 def test_outer_derivative_operand_order(vectors):
     x, *_ = vectors
-    d = kingdon.derivative(Vector)
+    d = alg.derivative(Vector)
     e1, e2 = alg.blades.e1, alg.blades.e2
 
     @alg.add_operator(symbolic=True)
@@ -101,23 +119,23 @@ def test_outer_derivative_operand_order(vectors):
 
 def test_square_derivative(vectors):
     x, *_ = vectors
-    dq = kingdon.derivative(Vector) * square
+    dq = alg.derivative(Vector) * square
     assert dq.arity == 1
     assert same(dq(x), 2 * x)
 
 
 def test_derivative_at_value(vectors):
     x, y, _, _ = vectors
-    assert same(kingdon.derivative(x) * square, 2 * x)
-    bound = product * kingdon.derivative(x)
+    assert same(alg.derivative(x) * square, 2 * x)
+    bound = product * alg.derivative(x)
     assert bound.arity == 1
-    assert same(bound(y), (product * kingdon.derivative(Vector))(x, y))
-    assert same((kingdon.derivative(None, y) * product)(x), -x)
+    assert same(bound(y), (product * alg.derivative(Vector))(x, y))
+    assert same((alg.derivative(None, y) * product)(x), -x)
 
 
 def test_laplacian(vectors):
     x, *_ = vectors
-    d = kingdon.derivative(Vector)
+    d = alg.derivative(Vector)
     laplacian = ((d * d) * square)(x)
     assert same(laplacian, alg.scalar([6]))
     assert same((d * (d * square))(x), laplacian)
@@ -127,8 +145,8 @@ def test_laplacian(vectors):
 
 def test_ordered_derivatives(vectors):
     x, y, _, _ = vectors
-    dx = kingdon.derivative(Vector)
-    dy = kingdon.derivative(None, Vector)
+    dx = alg.derivative(Vector)
+    dy = alg.derivative(None, Vector)
     xy = ((dx * dy) * product)(x, y)
     yx = ((dy * dx) * product)(x, y)
     assert same(xy, alg.scalar([-3]))
@@ -150,8 +168,8 @@ def test_mixed_differential_of_sandwich(vectors):
 
 def test_vector_derivatives_of_sandwich(vectors):
     x, y, *_ = vectors
-    dx = kingdon.derivative(Vector)
-    dy = kingdon.derivative(None, Vector)
+    dx = alg.derivative(Vector)
+    dy = alg.derivative(None, Vector)
     assert same((dx * sandwich)(x, y), 4 * y * x + 2 * (x | y))
     assert same((sandwich * dx)(x, y), 4 * x * y + 2 * (x | y))
     assert same((dy * sandwich)(x, y), -x * x)
@@ -164,8 +182,8 @@ def test_vector_derivatives_of_sandwich(vectors):
 
 def test_sandwich_derivatives_at_values(vectors):
     x, y, *_ = vectors
-    dx = kingdon.derivative(x)
-    dy = kingdon.derivative(None, y)
+    dx = alg.derivative(x)
+    dy = alg.derivative(None, y)
     assert same((dx * sandwich)(y), 4 * y * x + 2 * (x | y))
     assert same((sandwich * dx)(y), 4 * x * y + 2 * (x | y))
     assert same((dy * sandwich)(x), -x * x)
@@ -174,8 +192,8 @@ def test_sandwich_derivatives_at_values(vectors):
 
 def test_composed_derivatives_of_sandwich(vectors):
     x, y, *_ = vectors
-    dx = kingdon.derivative(Vector)
-    dy = kingdon.derivative(None, Vector)
+    dx = alg.derivative(Vector)
+    dy = alg.derivative(None, Vector)
     assert same(((dx * dy) * sandwich)(x, y), -2 * x)
     assert same(((dy * dx) * sandwich)(x, y), 14 * x)
     assert same(((dx | dx) * sandwich)(x, y), -2 * y)
@@ -189,8 +207,8 @@ def area(a, b):
 
 def test_raw_simplicial_wedges(vectors):
     x, y, *_ = vectors
-    da = kingdon.derivative(Vector)
-    db = kingdon.derivative(None, Vector)
+    da = alg.derivative(Vector)
+    db = alg.derivative(None, Vector)
     assert same(((da ^ da) * area)(x, y), alg.scalar([0]))
     assert same(((db ^ da) * area)(x, y), alg.scalar([6]))
     assert same(((da ^ db) * area)(x, y), alg.scalar([-6]))
@@ -198,8 +216,8 @@ def test_raw_simplicial_wedges(vectors):
 
 def test_normalized_simplicial_operator(vectors):
     x, y, *_ = vectors
-    da = kingdon.derivative(Vector)
-    db = kingdon.derivative(None, Vector)
+    da = alg.derivative(Vector)
+    db = alg.derivative(None, Vector)
     raw = db ^ da
     s = raw / 2
     assert same((s * area)(x, y), alg.scalar([3]))
@@ -212,21 +230,21 @@ def test_normalized_simplicial_operator(vectors):
 def test_scaling_operator_by_scalar_coefficient(vectors):
     x, *_ = vectors
     c = x.e1
-    d = kingdon.derivative(Vector)
+    d = alg.derivative(Vector)
     assert same(((c * d) * square)(x), (2 * x) * c)
     assert same(((d * c) * square)(x), (2 * x) * c)
 
 
 def test_vector_coefficient_operand_order(vectors):
     x, _, a, _ = vectors
-    d = kingdon.derivative(Vector)
+    d = alg.derivative(Vector)
     assert same(((a * d) * identity)(x), 3 * a)
     assert same(((d * a) * identity)(x), -a)
 
 
 def test_directional_operator_on_square(vectors):
     x, _, a, _ = vectors
-    d = kingdon.derivative(Vector)
+    d = alg.derivative(Vector)
     result = ((a | d) * square)(x)
     assert same(result, square.differential(x)(a))
     assert same(result, a * x + x * a)
