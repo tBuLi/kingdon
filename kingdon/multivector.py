@@ -395,7 +395,8 @@ class MultiVector(metaclass=MultiVectorType):
             # Allowed symbol classes. codegen_symbolcls might refer to a constructor (method): get the class instead.
             symbolcls = algebra.codegen_symbolcls
             symbol_classes = (*symbol_classes, symbolcls.__self__ if hasattr(symbolcls, '__self__') else symbolcls)
-        return any(isinstance(v, symbol_classes) for v in values)
+        # A multivector coefficient, such as a dual number, is symbolic when its own coefficients are.
+        return any(isinstance(v, symbol_classes) or isinstance(v, MultiVector) and v.issymbolic for v in values)
 
     @cached_property
     def issymbolic(self):
