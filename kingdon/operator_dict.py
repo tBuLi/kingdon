@@ -617,15 +617,23 @@ class DifferentialOperator:
         function, algebra, operator, count = self.function, f.algebra, f.operator, len(f.arguments)
         positions = tuple(f._open_positions[p] for p in self.positions)
         types = tuple(f.arguments[p] if issubclass(f.arguments[p], t) else t for p, t in zip(positions, (a for a in function.arguments if isinstance(a, MultiVectorType))))
-        frames = [[(algebra.frame[i], algebra.reciprocal_frame[i]) for i in (key.bit_length() - 1 for key in t.sanitize_keys_grades(algebra, grades=(1,), full_layout=False))] for t in types]
+        keys = [t.sanitize_keys_grades(algebra, grades=(1,), full_layout=False) for t in types]
 
         def derivative(*mvs):
-            """ The sum over the frame of each derivative of its reciprocal vector in the placeholder times the mixed differential along the frame vector. """
+            """
+            The differential of the operator along a symbolic vector for
+            each derivative, in one pass. Summed over the frame of each,
+            the coefficient of a frame vector in it times the reciprocal
+            vector in the placeholder.
+            """
+            names = [{key: f'__direction{next(_parameter_ids)}__' for key in k} for k in keys]
+            directions = (ops.dict_to_multivector({key: RationalPolynomial.fromname(name) for key, name in symbols.items()}, algebra) for symbols in names)
+            differential = _differentiate(operator.codegen, mvs[:count], zip(positions, directions))
             terms = []
-            for directions in itertools.product(*frames):
+            for frame in itertools.product(*(symbols.items() for symbols in names)):
                 curried = iter(mvs[count:])
-                coefficient = function.operator.codegen(*_with_curried(function, (r for _, r in directions), lambda _: next(curried)))
-                variation = _differentiate(operator.codegen, mvs[:count], zip(positions, (e for e, _ in directions)))
+                coefficient = function.operator.codegen(*_with_curried(function, (algebra.reciprocal_frame[key.bit_length() - 1] for key, _ in frame), lambda _: next(curried)))
+                variation = _at_zero(differential, [name for _, name in frame])
                 terms.append(product(variation, coefficient) if right else product(coefficient, variation))
             return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
@@ -678,12 +686,15 @@ def _differentiate(function, mvs, directions):
         parameters.append(f'__direction{next(_parameter_ids)}__')
         t = RationalPolynomial.fromname(parameters[-1])
         inputs[position] = ops.add(inputs[position], direction.map(lambda v: v * t))
-    result = function(*inputs)
-    return ops.dict_to_multivector({k: _at_zero(v, parameters) for k, v in result.asmvtype().items()}, result.algebra)
+    return _at_zero(function(*inputs), parameters)
 
 
-def _at_zero(coefficient, parameters):
-    """The mixed derivative of a coefficient in all the parameters, at zero."""
+def _at_zero(mv, parameters):
+    """The mixed derivative of a multivector in all the parameters, at zero."""
+    return ops.dict_to_multivector({k: _coefficient_at_zero(v, parameters) for k, v in mv.asmvtype().items()}, mv.algebra)
+
+
+def _coefficient_at_zero(coefficient, parameters):
     if isinstance(coefficient, Number):
         return 0
     if not isinstance(coefficient, RationalPolynomial):
