@@ -93,6 +93,8 @@ def test_derivative_on_selected_vector_space(pga3d):
     dimension = pga3d.scalar([3])
     assert same((pga3d.derivative(EVector) * identity)(x), dimension)
     assert same((d * identity(EVector))(x), dimension)
+    full_contraction = sum(dual * basis for dual, basis in zip(pga3d.reciprocal_frame, pga3d.frame))
+    assert same((d * identity)(x), full_contraction)
 
 
 def test_identity_field(vectors):
