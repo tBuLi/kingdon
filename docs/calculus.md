@@ -37,9 +37,11 @@ $$
 
 ## Vector derivatives
 
-`derivative(Vector)` selects the first argument for vector differentiation and leaves its value open. Use `derivative(None, Vector)` for the second. The selected argument varies in a nondegenerate vector space. Other arguments and the output may be arbitrary multivectors.
+`alg.derivative(Vector)` creates a differential operator belonging to `alg`. It selects the first open argument for vector differentiation and leaves its value open. Use `alg.derivative(None, Vector)` for the second open argument. Other arguments and the output may be arbitrary multivectors.
 
-The derivative acts as a grade-1 operand. Choose the geometric (`*`), inner (`|`), or outer (`^`) product and put the derivative on the desired side. For `Dx = derivative(Vector)`, let $L_i=df_x(e_i)$ for a unary function $f$, with frame $e_i$ and reciprocal frame $e^i$. For any of the three products $\star$,
+The algebra supplies the frame and handles degenerate directions. In 3D projective geometric algebra, the full `Vector` space includes the null direction $e_0$. The Euclidean subtype `EVector` spans $e_1,e_2,e_3$, which form their own reciprocal frame. For an identity function `I` on that algebra, both `pga.derivative(EVector) * I` and `pga.derivative(Vector) * I(EVector)` differentiate along those three directions and give the scalar 3 at each Euclidean vector. The specialization `I(EVector)` declares which coordinates may vary.
+
+The derivative acts as a grade-1 operand. Choose the geometric (`*`), inner (`|`), or outer (`^`) product and put the derivative on the desired side. For `Dx = alg.derivative(Vector)`, let $L_i=df_x(e_i)$ for a unary function $f$, with frame $e_i$ and reciprocal frame $e^i$. For any of the three products $\star$,
 
 $$
 (D_x\star f)(x)=\sum_i e^i\star L_i,
@@ -52,8 +54,8 @@ For a vector field, the left inner derivative gives its divergence and the left 
 For the product defined above, these four identities test both operand order and argument selection in Euclidean 3-space:
 
 ```python
-Dx = derivative(Vector)
-Dy = derivative(None, Vector)
+Dx = alg.derivative(Vector)
+Dy = alg.derivative(None, Vector)
 
 assert (Dx * F)(x, y) == 3 * y
 assert (F * Dx)(x, y) == -y
@@ -61,16 +63,16 @@ assert (Dy * F)(x, y) == -x
 assert (F * Dy)(x, y) == 3 * x
 ```
 
-Supplying a **value** binds the selected argument as in currying. For example, `F * derivative(x)` remains a function of `y`. Binding the last open argument evaluates the derivative. For $q(x)=x^2$ on Euclidean vectors, $dq_x(a)=ax+xa$ and $\partial_x q=2x$:
+Supplying a **value** follows the call rules of the resulting geometric function. For example, `F * alg.derivative(x)` means `(F * Dx)(x)`, which curries the first argument and leaves `y` open. After currying `F(x, None)`, the first open argument is `y`, so `(Dx * F(x, None))(y)` gives `-x`. Supplying the last open argument evaluates the derivative. For $q(x)=x^2$ on Euclidean vectors, $dq_x(a)=ax+xa$ and $\partial_x q=2x$:
 
 ```python
 @alg.add_operator(symbolic=True)
 def q(x):
     return x * x
 
-dq = derivative(Vector) * q
-assert dq(x) == derivative(x) * q == 2 * x
-assert (F * derivative(x))(y) == (F * Dx)(x, y)
+dq = alg.derivative(Vector) * q
+assert dq(x) == alg.derivative(x) * q == 2 * x
+assert (F * alg.derivative(x))(y) == (F * Dx)(x, y)
 ```
 
 ## Laplacian
@@ -78,7 +80,7 @@ assert (F * derivative(x))(y) == (F * Dx)(x, y)
 Compose derivatives while the vector argument is open, then supply its value. For a flat Euclidean vector argument with commuting second partials, $D\wedge D=0$, so $D^2=D\cdot D$ is the scalar Laplacian. Applied to the square above in three dimensions, it gives $D^2 q=D(2x)=6$.
 
 ```python
-D = derivative(Vector)
+D = alg.derivative(Vector)
 assert ((D * D) * q)(x) == (D * (D * q))(x)
 assert ((D | D) * q)(x) == ((D * D) * q)(x)
 assert ((D * D) * q)(x) == 6
@@ -110,8 +112,8 @@ In Euclidean 3-space the following acceptance example checks operand order and n
 def area(a, b):
     return a ^ b
 
-Da = derivative(Vector)
-Db = derivative(None, Vector)
+Da = alg.derivative(Vector)
+Db = alg.derivative(None, Vector)
 S = (Db ^ Da) / 2
 assert ((Da ^ Da) * area)(x, y) == 0
 assert ((Db ^ Da) * area)(x, y) == 6
@@ -121,7 +123,7 @@ assert (S * area)(x, y) == 3
 
 ### Directional Derivative
 
-For a fixed vector `a` and `D = derivative(Vector)`, the inner product `a | D` is the directional derivative operator. Acting on any differentiable unary geometric function of a vector argument gives its differential evaluated on `a`:
+For a fixed vector `a` and `D = alg.derivative(Vector)`, the inner product `a | D` is the directional derivative operator. Acting on any differentiable unary geometric function of a vector argument gives its differential evaluated on `a`:
 
 $$
 (a\cdot D)F(x)=\sum_i(a\cdot e^i)\,dF_x(e_i)=dF_x(a).
