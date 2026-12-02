@@ -364,7 +364,7 @@ class Algebra:
     @cached_property
     def _vector_derivative(self) -> GeometricFunction:
         """ The function of a vector derivative: its placeholder, which a type hint selects the vector space of. """
-        return _geometric_function_of(self, 'D', lambda v: v, [self.mvtype])
+        return _geometric_function_of(self, '∂', lambda v: v, [self.mvtype])
 
     def _compute_sign(self, bin_pair: tuple[int, int]):
         """ Computes the sign between two basis blades in binary rep. """
