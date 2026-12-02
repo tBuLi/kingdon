@@ -98,3 +98,9 @@ The **differential operator** formed by wedging the vector derivatives of indepe
 
 **Constant coefficient of a differential operator**:
 A value held fixed when the **differential operator** acts on a **geometric function**. A multivector coefficient retains its position in each product.
+
+**Shape bivector**:
+For a tangent direction at a point, the inverse unit tangent blade times its directional derivative there. It describes how the tangent blade turns along that direction.
+
+**Covariant derivative**:
+For a tangent multivector field on an embedded manifold, the tangent projection of its directional derivative.
