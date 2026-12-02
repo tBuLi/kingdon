@@ -41,12 +41,12 @@ $$
 
 The algebra supplies the frame and handles degenerate directions. In 3D projective geometric algebra, the full `Vector` space includes the null direction $e_0$. The Euclidean subtype `EVector` spans $e_1,e_2,e_3$, which form their own reciprocal frame. For an identity function `I` on that algebra, both `pga.derivative(EVector) * I` and `pga.derivative(Vector) * I(EVector)` differentiate along those three directions and give the scalar 3 at each Euclidean vector.
 
-The derivative acts as a grade-1 operand. Choose the geometric (`*`), inner (`|`), or outer (`^`) product and put the derivative on the desired side. For `Dx = alg.derivative(Vector)`, let $L_i=df_x(e_i)$ for a unary function $f$, with frame $e_i$ and reciprocal frame $e^i$. For any of the three products $\star$,
+We write $\partial$ for the ordinary vector derivative and use lowercase `d` for it in code. The derivative acts as a grade-1 operand. Choose the geometric (`*`), inner (`|`), or outer (`^`) product and put the derivative on the desired side. For `dx = alg.derivative(Vector)`, let $L_i=df_x(e_i)$ for a unary function $f$, with frame $e_i$ and reciprocal frame $e^i$. For any of the three products $\star$,
 
 $$
-(D_x\star f)(x)=\sum_i e^i\star L_i,
+(\partial_x\star f)(x)=\sum_i e^i\star L_i,
 \qquad
-(f\star D_x)(x)=\sum_i L_i\star e^i.
+(f\star \partial_x)(x)=\sum_i L_i\star e^i.
 $$
 
 For a vector field, the left inner derivative gives its divergence and the left outer derivative its bivector curl. For the identity field in dimension $n$, $\partial_x x=n$ and $\partial_x\wedge x=0$.
@@ -54,16 +54,16 @@ For a vector field, the left inner derivative gives its divergence and the left 
 For the product defined above, these four identities test both operand order and argument selection in Euclidean 3-space:
 
 ```python
-Dx = alg.derivative(Vector)
-Dy = alg.derivative(None, Vector)
+dx = alg.derivative(Vector)
+dy = alg.derivative(None, Vector)
 
-assert (Dx * F)(x, y) == 3 * y
-assert (F * Dx)(x, y) == -y
-assert (Dy * F)(x, y) == -x
-assert (F * Dy)(x, y) == 3 * x
+assert (dx * F)(x, y) == 3 * y
+assert (F * dx)(x, y) == -y
+assert (dy * F)(x, y) == -x
+assert (F * dy)(x, y) == 3 * x
 ```
 
-Supplying a **value** follows the call rules of the resulting geometric function. For example, `F * alg.derivative(x)` means `(F * Dx)(x)`, which curries the first argument and leaves `y` open. After currying `F(x, None)`, the first open argument is `y`, so `(Dx * F(x, None))(y)` gives `-x`. Supplying the last open argument evaluates the derivative. For $q(x)=x^2$ on Euclidean vectors, $dq_x(a)=ax+xa$ and $\partial_x q=2x$:
+Supplying a **value** follows the call rules of the resulting geometric function. For example, `F * alg.derivative(x)` means `(F * dx)(x)`, which curries the first argument and leaves `y` open. After currying `F(x, None)`, the first open argument is `y`, so `(dx * F(x, None))(y)` gives `-x`. Supplying the last open argument evaluates the derivative. For $q(x)=x^2$ on Euclidean vectors, $dq_x(a)=ax+xa$ and $\partial_x q=2x$:
 
 ```python
 @alg.add_operator(symbolic=True)
@@ -72,25 +72,25 @@ def q(x):
 
 dq = alg.derivative(Vector) * q
 assert dq(x) == alg.derivative(x) * q == 2 * x
-assert (F * alg.derivative(x))(y) == (F * Dx)(x, y)
+assert (F * alg.derivative(x))(y) == (F * dx)(x, y)
 ```
 
 ## Laplacian
 
-Compose derivatives while the vector argument is open, then supply its value. For a flat Euclidean vector argument with commuting second partials, $D\wedge D=0$, so $D^2=D\cdot D$ is the scalar Laplacian. Applied to the square above in three dimensions, it gives $D^2 q=D(2x)=6$.
+Compose derivatives while the vector argument is open, then supply its value. For a flat Euclidean vector argument with commuting second partials, $\partial\wedge\partial=0$, so $\partial^2=\partial\cdot\partial$ is the scalar Laplacian. Applied to the square above in three dimensions, it gives $\partial^2 q=\partial(2x)=6$.
 
 ```python
-D = alg.derivative(Vector)
-assert ((D * D) * q)(x) == (D * (D * q))(x)
-assert ((D | D) * q)(x) == ((D * D) * q)(x)
-assert ((D * D) * q)(x) == 6
+d = alg.derivative(Vector)
+assert ((d * d) * q)(x) == (d * (d * q))(x)
+assert ((d | d) * q)(x) == ((d * d) * q)(x)
+assert ((d * d) * q)(x) == 6
 ```
 
-For different open vector arguments, the rightmost derivative acts first. For $F(x,y)=xy$ above, $D_y F=-x$ and $D_x F=3y$, giving
+For different open vector arguments, the rightmost derivative acts first. For $F(x,y)=xy$ above, $\partial_y F=-x$ and $\partial_x F=3y$, giving
 
 ```python
-assert ((Dx * Dy) * F)(x, y) == (Dx * (Dy * F))(x, y) == -3
-assert ((Dy * Dx) * F)(x, y) == (Dy * (Dx * F))(x, y) == 9
+assert ((dx * dy) * F)(x, y) == (dx * (dy * F))(x, y) == -3
+assert ((dy * dx) * F)(x, y) == (dy * (dx * F))(x, y) == 9
 ```
 
 [Hestenes & Sobczyk, *Clifford Algebra to Geometric Calculus*, §§2-1–2-3](../refs/Hestenes-Sobczyk-1984-Clifford-Algebra-to-Geometric-Calculus.pdf)
@@ -112,21 +112,21 @@ In Euclidean 3-space the following acceptance example checks operand order and n
 def area(a, b):
     return a ^ b
 
-Da = alg.derivative(Vector)
-Db = alg.derivative(None, Vector)
-S = (Db ^ Da) / 2
-assert ((Da ^ Da) * area)(x, y) == 0
-assert ((Db ^ Da) * area)(x, y) == 6
-assert ((Da ^ Db) * area)(x, y) == -6
+da = alg.derivative(Vector)
+db = alg.derivative(None, Vector)
+S = (db ^ da) / 2
+assert ((da ^ da) * area)(x, y) == 0
+assert ((db ^ da) * area)(x, y) == 6
+assert ((da ^ db) * area)(x, y) == -6
 assert (S * area)(x, y) == 3
 ```
 
 ### Directional Derivative
 
-For a fixed vector `a` and `D = alg.derivative(Vector)`, the inner product `a | D` is the directional derivative operator. Acting on any differentiable unary geometric function of a vector argument gives its differential evaluated on `a`:
+For a fixed vector `a` and `d = alg.derivative(Vector)`, the inner product `a | d` is the directional derivative operator. Acting on any differentiable unary geometric function of a vector argument gives its differential evaluated on `a`:
 
 $$
-(a\cdot D)F(x)=\sum_i(a\cdot e^i)\,dF_x(e_i)=dF_x(a).
+(a\cdot\partial)F(x)=\sum_i(a\cdot e^i)\,dF_x(e_i)=dF_x(a).
 $$
 
 For the square and identity functions in Euclidean 3-space, the API gives
@@ -136,7 +136,33 @@ For the square and identity functions in Euclidean 3-space, the API gives
 def identity(x):
     return x
 
-assert ((a | D) * q)(x) == q.differential(x)(a) == a * x + x * a
-assert ((a * D) * identity)(x) == 3 * a
-assert ((D * a) * identity)(x) == -a
+assert ((a | d) * q)(x) == q.differential(x)(a) == a * x + x * a
+assert ((a * d) * identity)(x) == 3 * a
+assert ((d * a) * identity)(x) == -a
 ```
+
+## The shape bivector and the covariant derivative
+
+For a unit tangent blade field $I(x)$, the shape bivector $S_a=I^{-1}(a\cdot\partial)I$ measures how the blade turns along $a$. On the unit sphere, choose $I(x)=x e_{123}$. Both the direction and the point can stay open:
+
+```python
+@alg.add_operator(symbolic=True)
+def I(x: Vector):
+    return x * alg.pss
+
+@alg.add_operator(symbolic=True)
+def S(a: Vector, x: Vector):
+    return I(x).inv() * ((a | alg.derivative(x)) * I)
+```
+
+For a tangent multivector field $A$, this turning contributes $A\times S_a$ to the ordinary directional derivative. Adding the commutator in the opposite order gives the covariant derivative, equivalently the tangent projection:
+
+$$
+D_a A = (a\cdot\partial)A + S_a\times A = P_x\big((a\cdot\partial)A\big).
+$$
+
+The [worked sphere example](examples/sphere.rst) constructs the tangent blade, evaluates both forms of the covariant derivative, and obtains the Riemann bivector from the projected shape commutator.
+
+## Schwarzschild curvature from the gauge connection
+
+The [worked Schwarzschild example](examples/schwarzschild.rst) differentiates the gauge connection in spacetime algebra, checks the resulting Riemann operator on all six basis bivectors against Lasenby, Doran and Gull’s Eq. (6.73), and contracts it to obtain the vacuum Ricci tensor.
