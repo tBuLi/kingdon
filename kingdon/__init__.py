@@ -17,6 +17,7 @@ from kingdon.multivector import (
     stack
 )
 from kingdon.matrixreps import expr_as_matrix
+from kingdon.operator_dict import derivative
 
 __version__ = importlib.metadata.version('kingdon')
 

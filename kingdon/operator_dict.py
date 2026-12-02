@@ -30,8 +30,9 @@ from typing import TYPE_CHECKING
 from types import NoneType
 from dataclasses import dataclass, field, replace
 from collections.abc import Mapping, Callable, Iterable
-from functools import wraps, cache, cached_property, partial, reduce
+from functools import wraps, cache, cached_property, partial, partialmethod, reduce
 import inspect
+from numbers import Number
 
 import numpy as np
 
@@ -384,7 +385,11 @@ class GeometricFunction:
     acp = MultiVector.acp
     ip = __or__ = MultiVector.ip
     __ror__ = MultiVector.__ror__
-    op = __xor__ = __rxor__ = MultiVector.op
+    op = __xor__ = MultiVector.op
+
+    def __rxor__(self, other):
+        return self.algebra.op(other, self)
+
     lc = MultiVector.lc
     rc = MultiVector.rc
     sp = MultiVector.sp
@@ -516,6 +521,26 @@ class GeometricFunction:
         """ The broadcast of the shapes of the curried arguments, which is the shape of the output for inputs without a shape. """
         return Shape(_batch_shape(self), _code_for_declared_types(self).mvtype)
 
+    def differential(self, *values) -> GeometricFunction:
+        """Differentiate once at each supplied value, leaving its position open for a variation."""
+        if len(values) > self.arity:
+            raise TypeError(f'{self!r} has only {self.arity} open arguments.')
+        positions = (i for i, a in enumerate(self.arguments) if isinstance(a, MultiVectorType))
+        result = self
+        for position, value in zip(positions, values):
+            if value is None:
+                continue
+            base = _bind_argument(self.algebra, self.arguments[position], value)
+            root = result._directional_function(position)
+            result = _with_arguments(root, (*result.arguments, base))
+        if result is self:
+            raise TypeError('Supply a value in at least one argument to differentiate.')
+        return result
+
+    def _directional_function(self, position):
+        return _cached(self._geometric_functions, ('differential', position),
+                       lambda: _differential(self.operator, position))
+
     @cached_property
     def outermorphism(self) -> GeometricFunction:
         """ The extension of this extensor from vectors to vectors to all grades, such that :code:`f.outermorphism(a ^ b) == f(a) ^ f(b)`. """
@@ -540,6 +565,159 @@ class GeometricFunction:
 
         root = _cached(self._geometric_functions, ('outermorphism', position), lambda: _geometric_function_of(algebra, f'outermorphism({_print_template(operator)})', outermorphism, operator.codegen_input_types.values(), **_codegen_options(operator)))
         return _with_arguments(root, tuple(algebra.mvtype if a is Vector else a for a in self.arguments))
+
+
+@dataclass(frozen=True)
+class DifferentialOperator:
+    """A vector derivative or a product of differential operators on open arguments."""
+    position: int | None = None
+    vector_type: MultiVectorType | None = None
+    value: MultiVector | None = None
+    composition: tuple = ()
+
+    def _combine(self, product, other):
+        if not isinstance(other, DifferentialOperator):
+            return NotImplemented
+        if self.value is not None or other.value is not None:
+            raise TypeError('Compose derivatives on open arguments before supplying values.')
+        return DifferentialOperator(composition=(self, product, other))
+
+    __mul__ = partialmethod(_combine, ops.gp)
+    __or__ = partialmethod(_combine, ops.ip)
+    __xor__ = partialmethod(_combine, ops.op)
+
+    def apply(self, function, product, right):
+        if self.value is not None:
+            opened = replace(self, value=None).apply(function, product, right)
+            return opened(*(None,) * self.position, self.value)
+
+        positions = tuple(i for i, a in enumerate(function.arguments) if isinstance(a, MultiVectorType))
+        declarations = tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments)
+        key = ('derivative', self, declarations, product, right)
+        root, selections = _cached(function._geometric_functions, key,
+                                   lambda: self._contract(function, positions, product, right))
+        arguments = list(function.arguments)
+        for position, vector_type in selections:
+            arguments[position] = vector_type
+        return _with_arguments(root, tuple(arguments))
+
+    def _frame(self, function, positions):
+        """Positions to differentiate and the ordered reciprocal product for each tuple of directions."""
+        if self.composition:
+            left, product, right = self.composition
+            ls, left_frame = left._frame(function, positions)
+            rs, right_frame = right._frame(function, positions)
+            # Apply the right operand first, retaining the written order of the reciprocal factors.
+            terms = [(rd + ld, factor) for ld, l in left_frame for rd, r in right_frame
+                     if (factor := product(l, r)).keys()]
+            return rs + ls, terms
+
+        if self.position >= len(positions):
+            raise TypeError(f'{function!r} has only {function.arity} open arguments.')
+        position = positions[self.position]
+        declared = function.arguments[position]
+        vector_type = declared if issubclass(declared, self.vector_type) else self.vector_type
+        algebra = function.algebra
+        keys = vector_type.sanitize_keys_grades(algebra, grades=(1,), full_layout=False)
+        frame = []
+        for key in keys:
+            sign = algebra.signs[key, key]
+            if not sign:
+                raise ValueError('Vector differentiation requires a nondegenerate vector space.')
+            basis = algebra.blades[algebra.bin2canon[key]].asmvtype()
+            frame.append(((basis,), basis if sign == 1 else ops.neg(basis)))
+        return [(position, vector_type)], frame
+
+    def _contract(self, function, positions, product, right):
+        algebra = function.algebra
+        selections, frame = self._frame(function, positions)
+        directional = function
+        bases = list(range(len(function.arguments)))
+        variations = []
+        for position, _ in selections:
+            base = bases[position]
+            variations.append(base)
+            # Each differential appends its base value. Differentiate that value on a repeated axis.
+            bases[position] = len(directional.arguments)
+            directional = directional._directional_function(base)
+
+        def contraction(*mvs):
+            result = ops.dict_to_multivector({}, algebra)
+            for directions, reciprocal in frame:
+                inputs = list(mvs)
+                for pos, basis in zip(variations, directions):
+                    inputs.append(inputs[pos])
+                    inputs[pos] = basis
+                variation = directional.operator(*inputs)
+                term = product(variation, reciprocal) if right else product(reciprocal, variation)
+                result = ops.add(result, term)
+            return result
+
+        operands = (_print_template(function.operator), 'D' + 'D'.join(str(i) for i, _ in reversed(selections)))
+        template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
+        root = _geometric_function_of(algebra, template, contraction, function.operator.codegen_input_types.values(),
+                                      **_codegen_options(function.operator))
+        return root, selections
+
+
+def derivative(*arguments):
+    """Select a vector argument to differentiate, skipping open arguments with None."""
+    selected = [(i, arg) for i, arg in enumerate(arguments) if arg is not None]
+    if len(selected) != 1:
+        raise TypeError('Select one vector argument to differentiate.')
+    position, argument = selected[0]
+    if isinstance(argument, MultiVector):
+        if isinstance(argument, Vector):
+            vector_type = type(argument)
+        elif argument.grades == (1,):
+            vector_type = Vector
+        else:
+            raise TypeError('The selected derivative argument must be a vector.')
+        return DifferentialOperator(position, vector_type, argument)
+    vector_type = argument
+    if not isinstance(vector_type, MultiVectorType) or not issubclass(vector_type, Vector):
+        raise TypeError('The selected derivative argument must be a vector type.')
+    return DifferentialOperator(position, vector_type)
+
+
+def _differential(operator, position):
+    """Build dF with the variation in its original position and the value appended for currying."""
+    def differential(*mvs):
+        direction, base = mvs[position], mvs[-1]
+        parameter = '__direction__'
+        t = RationalPolynomial.fromname(parameter)
+        def perturb(x, a):
+            if a.shape:
+                return stack([perturb(xi, ai) for xi, ai in zip(x, a, strict=True)])
+            return ops.add(x, a.map(lambda v: v * t))
+
+        inputs = list(mvs[:-1])
+        inputs[position] = perturb(base, direction)
+        result = operator(*inputs)
+
+        def at_zero(coefficient):
+            if isinstance(coefficient, (list, tuple, np.ndarray)):
+                return [at_zero(entry) for entry in coefficient]
+            if isinstance(coefficient, Number):
+                return 0
+            if not isinstance(coefficient, RationalPolynomial):
+                raise TypeError(f'Cannot differentiate a symbolic coefficient of type {type(coefficient).__name__}.')
+            # Fractional powers may carry their operand inside an opaque polynomial variable.
+            if any(parameter in factor and factor != parameter
+                   for part in (coefficient.numer, coefficient.denom)
+                   for monomial in part.args for factor in monomial[1:] if isinstance(factor, str)):
+                raise TypeError('Cannot differentiate an opaque expression containing the variation.')
+            derivative = coefficient.diff(parameter)
+            numerator = derivative.numer.collect({parameter}).get((), 0)
+            denominator = derivative.denom.collect({parameter}).get((), 0)
+            return RationalPolynomial(numerator, denominator)
+
+        return ops.dict_to_multivector({k: at_zero(v) for k, v in result.asmvtype().items()}, operator.algebra)
+
+    hints = list(operator.codegen_input_types.values())
+    template = f'differential({_print_template(operator)}, {{{len(hints)}}}, {position})'
+    return _geometric_function_of(operator.algebra, template, differential, [*hints, hints[position]],
+                                  **_codegen_options(operator))
 
 
 def _print_template(operator: OperatorDict) -> str:
@@ -668,6 +846,11 @@ def _compose(f: GeometricFunction, args) -> GeometricFunction:
     operator = f.operator
     if not f.accepts_geometric_functions:
         raise TypeError(f'{operator.name} of a geometric function means that operation on the geometric function itself, which does not exist yet.')
+    for i, arg in enumerate(args):
+        if isinstance(arg, DifferentialOperator):
+            if len(args) != 2 or operator.codegen not in (ops.gp, ops.ip, ops.op):
+                raise TypeError('Use a geometric, inner or outer product with a differential operator.')
+            return arg.apply(args[1 - i], operator.codegen, right=(i == 1))
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a geometric function operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
     for declared, hint in zip(f.arguments, operator.codegen_input_types.values()):
