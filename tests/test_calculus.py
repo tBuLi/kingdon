@@ -180,3 +180,53 @@ def test_composed_derivatives_of_sandwich(vectors):
     assert same(((dy * dx) * sandwich)(x, y), 14 * x)
     assert same(((dx | dx) * sandwich)(x, y), -2 * y)
     assert same(((dy | dy) * sandwich)(x, y), alg.scalar([0]))
+
+
+@alg.add_operator(symbolic=True)
+def area(a, b):
+    return a ^ b
+
+
+def test_raw_simplicial_wedges(vectors):
+    x, y, *_ = vectors
+    da = kingdon.derivative(Vector)
+    db = kingdon.derivative(None, Vector)
+    assert same(((da ^ da) * area)(x, y), alg.scalar([0]))
+    assert same(((db ^ da) * area)(x, y), alg.scalar([6]))
+    assert same(((da ^ db) * area)(x, y), alg.scalar([-6]))
+
+
+def test_normalized_simplicial_operator(vectors):
+    x, y, *_ = vectors
+    da = kingdon.derivative(Vector)
+    db = kingdon.derivative(None, Vector)
+    raw = db ^ da
+    s = raw / 2
+    assert same((s * area)(x, y), alg.scalar([3]))
+    assert same((s * sandwich)(x, y), 4 * x)
+    expected = (raw * area)(x, y)
+    assert same(((2 * s) * area)(x, y), expected)
+    assert same(((s * 2) * area)(x, y), expected)
+
+
+def test_scaling_operator_by_scalar_coefficient(vectors):
+    x, *_ = vectors
+    c = x.e1
+    d = kingdon.derivative(Vector)
+    assert same(((c * d) * square)(x), (2 * x) * c)
+    assert same(((d * c) * square)(x), (2 * x) * c)
+
+
+def test_vector_coefficient_operand_order(vectors):
+    x, _, a, _ = vectors
+    d = kingdon.derivative(Vector)
+    assert same(((a * d) * identity)(x), 3 * a)
+    assert same(((d * a) * identity)(x), -a)
+
+
+def test_directional_operator_on_square(vectors):
+    x, _, a, _ = vectors
+    d = kingdon.derivative(Vector)
+    result = ((a | d) * square)(x)
+    assert same(result, square.differential(x)(a))
+    assert same(result, a * x + x * a)
