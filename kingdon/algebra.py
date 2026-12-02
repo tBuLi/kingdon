@@ -17,7 +17,7 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor
+from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -343,6 +343,23 @@ class Algebra:
         :math:`e^i \cdot e_j = \delta^i_j` with the frame vectors :math:`\{ e_i \}`.
         """
         return [v.inv() for v in self.frame]
+
+    def derivative(self, *arguments) -> DifferentialOperator:
+        """Differentiate the selected open vector argument, optionally currying its value."""
+        selected = [(i, arg) for i, arg in enumerate(arguments) if arg is not None]
+        if len(selected) != 1:
+            raise TypeError('Select one vector argument to differentiate.')
+        position, argument = selected[0]
+        if isinstance(argument, MultiVector):
+            if argument.algebra != self:
+                raise AlgebraError('The derivative and its argument belong to different algebras.')
+            vector_type = type(argument) if isinstance(argument, Vector) else Vector
+            if not isinstance(argument, Vector) and argument.grades != (1,):
+                raise TypeError('The selected derivative argument must be a vector.')
+            return DifferentialOperator(self, position, vector_type, argument)
+        if not isinstance(argument, MultiVectorType) or not issubclass(argument, Vector):
+            raise TypeError('The selected derivative argument must be a vector type.')
+        return DifferentialOperator(self, position, argument)
 
     def _compute_sign(self, bin_pair: tuple[int, int]):
         """ Computes the sign between two basis blades in binary rep. """
