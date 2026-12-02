@@ -17,7 +17,7 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor
+from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -356,10 +356,15 @@ class Algebra:
             vector_type = type(argument) if isinstance(argument, Vector) else Vector
             if not isinstance(argument, Vector) and argument.grades != (1,):
                 raise TypeError('The selected derivative argument must be a vector.')
-            return DifferentialOperator(self, position, vector_type, argument)
+            return DifferentialOperator(self._vector_derivative(vector_type), (position,), argument)
         if not isinstance(argument, MultiVectorType) or not issubclass(argument, Vector):
             raise TypeError('The selected derivative argument must be a vector type.')
-        return DifferentialOperator(self, position, argument)
+        return DifferentialOperator(self._vector_derivative(argument), (position,))
+
+    @cached_property
+    def _vector_derivative(self) -> GeometricFunction:
+        """ The function of a vector derivative: its placeholder, which a type hint selects the vector space of. """
+        return _geometric_function_of(self, 'D', lambda v: v, [self.mvtype])
 
     def _compute_sign(self, bin_pair: tuple[int, int]):
         """ Computes the sign between two basis blades in binary rep. """
