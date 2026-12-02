@@ -577,7 +577,7 @@ class DifferentialOperator:
         >>> Dy = alg.derivative(None, Vector)
         >>> S = (Dy ^ Dx) / 2
         >>> S.function
-        div(op(D(Vector), D(Vector)), <curried Scalar>)
+        div(op(∂(Vector), ∂(Vector)), <curried Scalar>)
         >>> S.positions
         (1, 0)
 
@@ -660,7 +660,7 @@ def _derivative(operator, function, placeholders, positions, types, product, rig
                 terms.append(product(variation, coefficient) if right else product(coefficient, variation))
         return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
-    operands = _print_template(operator), ''.join(f'D{p}' for p in reversed(positions))
+    operands = _print_template(operator), ''.join(f'∂{p}' for p in reversed(positions))
     template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
     hints = [*operator.codegen_input_types.values(), *(h for h, p in zip(function.codegen_input_types.values(), placeholders) if p is None)]
     return _geometric_function_of(algebra, template, derivative, hints, **_codegen_options(operator))
