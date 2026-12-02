@@ -574,43 +574,84 @@ class DifferentialOperator:
     vector_type: MultiVectorType | None = None
     value: MultiVector | None = None
     composition: tuple = ()
+    scale: object = None
+    coefficients: tuple = ()
 
-    def _combine(self, product, other):
-        if not isinstance(other, DifferentialOperator):
+    __array_priority__ = MultiVector.__array_priority__
+
+    def _scaled(self, factor):
+        if factor is None:
+            return self
+        return replace(self, scale=factor if self.scale is None else self.scale * factor)
+
+    def _combine(self, product, other, right=False):
+        if isinstance(other, GeometricFunction):
+            return self.apply(other, product, right)
+        if isinstance(other, MultiVector):
+            other = DifferentialOperator(coefficients=(other,))
+        elif isinstance(other, DifferentialOperator):
+            if self.value is not None or other.value is not None:
+                raise TypeError('Compose derivatives on open arguments before supplying values.')
+        else:
+            if product is ops.gp and not isinstance(other, (MultiVectorType, NoneType)):
+                return self._scaled(other)
             return NotImplemented
-        if self.value is not None or other.value is not None:
-            raise TypeError('Compose derivatives on open arguments before supplying values.')
-        return DifferentialOperator(composition=(self, product, other))
+
+        left, rhs = (other, self) if right else (self, other)
+        composition = (replace(left, value=None, scale=None, coefficients=()), product,
+                       replace(rhs, value=None, scale=None, coefficients=()))
+        combined = DifferentialOperator(position=self.position if self.value is not None else None, value=self.value,
+                                        composition=composition, coefficients=left.coefficients + rhs.coefficients)
+        return combined._scaled(self.scale)._scaled(other.scale)
+
+    def __truediv__(self, scalar):
+        if isinstance(scalar, (DifferentialOperator, GeometricFunction, MultiVectorType, MultiVector)):
+            return NotImplemented
+        return self._scaled(1 / scalar)
 
     __mul__ = partialmethod(_combine, ops.gp)
+    __rmul__ = partialmethod(_combine, ops.gp, right=True)
     __or__ = partialmethod(_combine, ops.ip)
     __xor__ = partialmethod(_combine, ops.op)
 
     def apply(self, function, product, right):
+        if self.scale is not None:
+            return replace(self, scale=None).apply(function, product, right) * self.scale
         if self.value is not None:
             opened = replace(self, value=None).apply(function, product, right)
             return opened(*(None,) * self.position, self.value)
 
         positions = tuple(i for i, a in enumerate(function.arguments) if isinstance(a, MultiVectorType))
         declarations = tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments)
-        key = ('derivative', self, declarations, product, right)
+        operator = replace(self, coefficients=()) if self.coefficients else self
+        key = ('derivative', operator, declarations, product, right)
         root, selections = _cached(function._geometric_functions, key,
-                                   lambda: self._contract(function, positions, product, right))
+                                   lambda: operator._contract(function, positions, product, right, len(self.coefficients)))
         arguments = list(function.arguments)
         for position, vector_type in selections:
             arguments[position] = vector_type
+        arguments.extend(_bind_argument(function.algebra, function.algebra.mvtype, c) for c in self.coefficients)
         return _with_arguments(root, tuple(arguments))
 
-    def _frame(self, function, positions):
+    def _frame(self, function, positions, coefficient_indices):
         """Positions to differentiate and the ordered reciprocal product for each tuple of directions."""
         if self.composition:
             left, product, right = self.composition
-            ls, left_frame = left._frame(function, positions)
-            rs, right_frame = right._frame(function, positions)
-            # Apply the right operand first, retaining the written order of the reciprocal factors.
-            terms = [(rd + ld, factor) for ld, l in left_frame for rd, r in right_frame
-                     if (factor := product(l, r)).keys()]
-            return rs + ls, terms
+            ls, left_frame = left._frame(function, positions, coefficient_indices)
+            rs, right_frame = right._frame(function, positions, coefficient_indices)
+
+            def frame(coefficients):
+                left_terms, right_terms = left_frame(coefficients), right_frame(coefficients)
+                return [(rd + ld, factor) for ld, l in left_terms for rd, r in right_terms
+                        if (factor := product(l, r)).keys()]
+
+            return rs + ls, frame
+
+        if self.position is None:
+            # Coefficients introduce no derivative direction. Their values are
+            # curried after contraction so compilations are shared across values.
+            index = next(coefficient_indices)
+            return [], lambda coefficients: [((), coefficients[index])]
 
         if self.position >= len(positions):
             raise TypeError(f'{function!r} has only {function.arity} open arguments.')
@@ -626,11 +667,11 @@ class DifferentialOperator:
                 raise ValueError('Vector differentiation requires a nondegenerate vector space.')
             basis = algebra.blades[algebra.bin2canon[key]].asmvtype()
             frame.append(((basis,), basis if sign == 1 else ops.neg(basis)))
-        return [(position, vector_type)], frame
+        return [(position, vector_type)], lambda coefficients: frame
 
-    def _contract(self, function, positions, product, right):
+    def _contract(self, function, positions, product, right, num_coefficients):
         algebra = function.algebra
-        selections, frame = self._frame(function, positions)
+        selections, frame = self._frame(function, positions, iter(range(num_coefficients)))
         directional = function
         bases = list(range(len(function.arguments)))
         variations = []
@@ -643,8 +684,9 @@ class DifferentialOperator:
 
         def contraction(*mvs):
             result = ops.dict_to_multivector({}, algebra)
-            for directions, reciprocal in frame:
-                inputs = list(mvs)
+            count = len(function.arguments)
+            for directions, reciprocal in frame(mvs[count:]):
+                inputs = list(mvs[:count])
                 for pos, basis in zip(variations, directions):
                     inputs.append(inputs[pos])
                     inputs[pos] = basis
@@ -655,7 +697,8 @@ class DifferentialOperator:
 
         operands = (_print_template(function.operator), 'D' + 'D'.join(str(i) for i, _ in reversed(selections)))
         template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
-        root = _geometric_function_of(algebra, template, contraction, function.operator.codegen_input_types.values(),
+        hints = [*function.operator.codegen_input_types.values(), *([algebra.mvtype] * num_coefficients)]
+        root = _geometric_function_of(algebra, template, contraction, hints,
                                       **_codegen_options(function.operator))
         return root, selections
 
@@ -775,6 +818,11 @@ def _bind_arguments(f: GeometricFunction, *args):
         raise TypeError(f'{f!r} takes {f.arity} arguments, but was given {len(args)}.')
     if any(isinstance(arg, TapeRecorder) for arg in args):
         return _record_on_tape(f, args)
+    for i, arg in enumerate(args):
+        if isinstance(arg, DifferentialOperator):
+            if len(args) != 2 or f.operator.codegen not in (ops.gp, ops.ip, ops.op):
+                raise TypeError('Use a geometric, inner or outer product with a differential operator.')
+            return arg._combine(f.operator.codegen, args[1 - i], right=(i == 1))
     if any(isinstance(arg, GeometricFunction) for arg in args):
         return _compose(f, args)
     if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
@@ -846,11 +894,6 @@ def _compose(f: GeometricFunction, args) -> GeometricFunction:
     operator = f.operator
     if not f.accepts_geometric_functions:
         raise TypeError(f'{operator.name} of a geometric function means that operation on the geometric function itself, which does not exist yet.')
-    for i, arg in enumerate(args):
-        if isinstance(arg, DifferentialOperator):
-            if len(args) != 2 or operator.codegen not in (ops.gp, ops.ip, ops.op):
-                raise TypeError('Use a geometric, inner or outer product with a differential operator.')
-            return arg.apply(args[1 - i], operator.codegen, right=(i == 1))
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a geometric function operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
     for declared, hint in zip(f.arguments, operator.codegen_input_types.values()):
