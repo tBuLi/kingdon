@@ -528,6 +528,16 @@ class MultiVector(metaclass=MultiVectorType):
                 return '1'
             return self.algebra.pretty_blade + ''.join(self.algebra.pretty_digits[num] for num in blade[1:])
 
+        canon_sorted_vals = {print_key(blade): val for blade, val in self._canonical_terms().items()}
+        str_repr = ' + '.join(
+            [f'{print_value(val)} {blade}' if blade != '1' else f'{print_value(val)}'
+             for blade, val in canon_sorted_vals.items() if (val.any() if hasattr(val, 'any') else val)]
+        )
+        return str_repr or '0'
+
+    def _canonical_terms(self):
+        """ Map the canonical name of each blade of this multivector to its coefficient. """
+        layout = self.type_layout
         if layout:
             self_dict = dict(self.items())
             keysvals = [(k, self_dict[k] if v is ... else v)
@@ -535,14 +545,31 @@ class MultiVector(metaclass=MultiVectorType):
                         if v is not ... or k in self_dict]
         else:
             keysvals = list(self.items())
+        return {self.algebra.bin2canon[key]: val for key, val in keysvals}
 
-        canon_sorted_vals = {print_key(self.algebra.bin2canon[key]): val
-                             for key, val in keysvals}
-        str_repr = ' + '.join(
-            [f'{print_value(val)} {blade}' if blade != '1' else f'{print_value(val)}'
-             for blade, val in canon_sorted_vals.items() if (val.any() if hasattr(val, 'any') else val)]
-        )
-        return str_repr or '0'
+    def _repr_latex_(self):
+        """
+        LaTeX representation used by IPython/Jupyter. Only available when all coefficients are
+        scalars (e.g. sympy expressions, ints or floats); otherwise ``None`` is returned so that
+        the plain text representation is displayed.
+        """
+        terms = []
+        for blade, val in self._canonical_terms().items():
+            if isinstance(val, sp.Expr):
+                latex_val = sp.latex(val)
+                if isinstance(val, sp.Add):
+                    latex_val = rf'\left({latex_val}\right)'
+            elif isinstance(val, (int, float)) and not isinstance(val, bool):
+                latex_val = sp.latex(sp.sympify(val))
+            else:
+                return None
+            if not val:
+                continue
+            if blade == 'e':
+                terms.append(latex_val)
+            else:
+                terms.append(f'{latex_val} e_{{{blade[1:]}}}')
+        return r'$\displaystyle ' + (' + '.join(terms) or '0') + '$'
 
     def _repr_pretty_(self, p, cycle):
         if cycle:
