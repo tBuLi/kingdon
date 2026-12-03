@@ -119,10 +119,10 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
 
 def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
     """
-    Compile a function from symbolic multivectors for Kingdon's compiler.
+    Compile a function with symbolic multivectors.
 
-    Use :meth:`~kingdon.algebra.Algebra.compile` to compile a function for
-    specific symbolic multivectors.
+    Use :meth:`~kingdon.algebra.Algebra.add_operator` with ``symbolic=True``
+    to add a custom operator.
 
     :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
         that returns a :class:`~kingdon.multivector.MultiVector`.
@@ -181,9 +181,10 @@ def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asa
 
 def do_compile(codegen, *tapes, wrapper=None, values_asarray=None) -> CompiledExpression:
     """
-    Compile recorded multivector operations for Kingdon's compiler.
+    Compile a function with tapes that record multivector operations.
 
-    Use :meth:`~kingdon.algebra.Algebra.add_operator` to add a custom operator.
+    Use :meth:`~kingdon.algebra.Algebra.add_operator` with ``symbolic=False``
+    to add a custom operator.
     """
     algebra = tapes[0].algebra
     namespace = algebra.numspace
@@ -379,9 +380,12 @@ def lambdify(
     Generate a Python function from symbolic expressions for Kingdon's compiler.
 
     .. note::
-        Use :meth:`~kingdon.algebra.Algebra.add_operator` to compile a custom
-        multivector operator. Pass ``symbolic=True`` to optimize the expression
-        symbolically.
+        This is a low-level helper intended for internal use. Calling it
+        directly requires building the symbolic arguments and expressions
+        yourself. Use :meth:`~kingdon.algebra.Algebra.add_operator` with
+        ``symbolic=True`` to compile a custom operator. Internal code can use
+        :func:`~kingdon.codegen.do_compile_symbolic` to build the expressions
+        and call the lambdifier.
 
         .. code-block:: pycon
 
