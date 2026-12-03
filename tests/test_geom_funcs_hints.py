@@ -35,7 +35,7 @@ def test_string_hint_becomes_the_type_it_names_in_the_module_of_the_function():
     alg = Algebra(2)
     x, y = sample(alg.multivector), sample(alg.multivector)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def stack_product(mvs: 'Pair'):
         a, b = mvs
         return a * b
@@ -46,7 +46,7 @@ def test_string_hint_becomes_the_type_it_names_in_the_module_of_the_function():
 def test_string_hint_on_a_name_imported_only_under_type_checking_raises_name_error_at_first_use():
     alg = Algebra(2)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def typo(a: 'OnlyForTypeCheckers'):
         return a
 

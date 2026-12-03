@@ -20,7 +20,7 @@ def contract(B, a):
 
 PARTIAL_APPLICATIONS = {
     'symbolic=False': lambda alg: alg.add_operator(contract, symbolic=False),
-    'custom codegen_symbolcls': lambda alg: alg.add_operator(contract, symbolic=True, codegen_symbolcls=sympy.Symbol),
+    'custom codegen_symbolcls': lambda alg: alg.geometric_function(contract, symbolic=True, codegen_symbolcls=sympy.Symbol),
     'large built-in': lambda alg: alg.ip,
 }
 
@@ -45,7 +45,7 @@ def f(alg, kind):
     if kind in PARTIAL_APPLICATIONS:
         return PARTIAL_APPLICATIONS[kind](alg)(alg.blades.e12)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f(a):
         return a + (alg.blades.e12 | a)
 
@@ -54,7 +54,7 @@ def f(alg, kind):
 
 @pytest.fixture
 def g(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a):
         return a - (alg.blades.e23 | a)
 
@@ -63,7 +63,7 @@ def g(alg):
 
 @pytest.fixture
 def h(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def h(c, d):
         return c * d
 
@@ -105,7 +105,7 @@ def test_number_as_an_operand_acts_on_the_output_of_a_geom_func(f, a):
 
 
 def test_composing_a_scaled_geom_func_with_an_operand_gives_the_direct_result(alg, a, x):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def double(c):
         return 2 * c
 
@@ -136,7 +136,7 @@ def test_sum_and_difference_of_geom_funcs_share_their_arguments(f, g, a):
 
 
 def test_sum_of_geom_funcs_needs_equal_arity(alg, f, h, a):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def scale(c):
         return 2 * c
 
@@ -153,7 +153,7 @@ def test_multilinearity_of_a_composition_with_a_multivector_operand(f, x):
 
 
 def test_geom_func_as_an_argument_of_a_geom_func_brings_its_own_open_arguments(alg, f, g, h, a, b, x):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def negate(c):
         return -c
 
@@ -178,7 +178,7 @@ def test_extensor_from_a_kernel_composes_with_a_geom_func():
 def test_composition_keeps_fixed_components():
     alg = Algebra.fromname('3DPGA')
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def ident(p: Point):
         return p
 
@@ -250,20 +250,20 @@ def test_different_geom_funcs_give_their_own_values_in_a_symbolic_false_operator
     """ `f_g(a)` and `f(g(a))` differ only in punctuation, and two lambdas print the same. """
     alg = Algebra(2)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f(a):
         return 2 * a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a):
         return 3 * a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f_g(a):
         return 5 * a
 
     left, right = alg.gp(f_g, Vector), alg.gp(f(g), Vector)
-    double, triple = alg.add_operator(lambda a: 2 * a, symbolic=True), alg.add_operator(lambda a: 3 * a, symbolic=True)
+    double, triple = alg.geometric_function(lambda a: 2 * a), alg.geometric_function(lambda a: 3 * a)
 
     @alg.add_operator(symbolic=False)
     def compositions(c, d):
@@ -282,11 +282,11 @@ def test_operands_whose_symbol_names_collide_stay_separate():
     """ `a` on e12 and `a1` on e2 would both give the symbol `a12`. """
     alg = Algebra(2)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def first(a):
         return a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def second(a1):
         return a1
 
@@ -332,7 +332,7 @@ def test_other_unary_operations_raise_on_a_geom_func(alg, f):
 
 
 def test_list_returning_operators_raise_in_composition(alg, f, h, a, b, x):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def list_gp(c, d) -> list[MultiVector]:
         return [c * d, d * c]
 
@@ -350,7 +350,7 @@ def alg7():
 
 @pytest.fixture
 def product7(alg7):
-    @alg7.add_operator(symbolic=True)
+    @alg7.geometric_function(symbolic=True)
     def product(a, b):
         return a * b
 
@@ -367,7 +367,7 @@ def test_large_unary_builtin_given_a_geom_func_fails_loudly(alg7, product7):
 
 
 def test_symbolic_geom_funcs_in_a_large_algebra_compose(alg7, product7):
-    @alg7.add_operator(symbolic=True)
+    @alg7.geometric_function(symbolic=True)
     def wedge(c):
         return c ^ alg7.blades.e1
 

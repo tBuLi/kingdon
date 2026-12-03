@@ -10,24 +10,41 @@ from .geom_funcs_helpers import same
 alg = Algebra(3)
 
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def product(x, y):
     return x * y
 
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def sandwich(x, y):
     return x * y * x
 
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def square(x):
     return x * x
 
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def identity(x):
     return x
+
+
+def test_geometric_function_preserves_registered_operator():
+    algebra = Algebra(2)
+
+    @algebra.add_operator
+    def field(x):
+        return x * x
+
+    @algebra.geometric_function(name='field')
+    def local(x):
+        return x + x
+
+    x = algebra.frame[0]
+    assert algebra.registry['field'] is field
+    assert field(x) == x * x
+    assert local(x) == x + x
 
 
 @pytest.fixture(params=['float', 'sympy', 'numpy'])
@@ -84,7 +101,7 @@ def test_derivative_of_curried_product(vectors):
 
 
 def test_derivative_on_selected_vector_space(pga3d):
-    @pga3d.add_operator(symbolic=True)
+    @pga3d.geometric_function
     def identity(v):
         return v
 
@@ -111,7 +128,7 @@ def test_outer_derivative_operand_order(vectors):
     d = alg.derivative(Vector)
     e1, e2 = alg.blades.e1, alg.blades.e2
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def shear(x):
         return (x | e1) * e2
 
@@ -202,7 +219,7 @@ def test_composed_derivatives_of_sandwich(vectors):
     assert same(((dy | dy) * sandwich)(x, y), alg.scalar([0]))
 
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def area(a, b):
     return a ^ b
 

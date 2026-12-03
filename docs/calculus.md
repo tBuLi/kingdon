@@ -17,7 +17,7 @@ from kingdon import Algebra, Vector
 
 alg = Algebra(3)
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def F(x, y):
     return x * y
 
@@ -66,7 +66,7 @@ assert (F * dy)(x, y) == 3 * x
 Supplying a **value** follows the call rules of the resulting geometric function. For example, `F * alg.derivative(x)` means `(F * dx)(x)`, which curries the first argument and leaves `y` open. After currying `F(x, None)`, the first open argument is `y`, so `(dx * F(x, None))(y)` gives `-x`. Supplying the last open argument evaluates the derivative. For $q(x)=x^2$ on Euclidean vectors, $dq_x(a)=ax+xa$ and $\partial_x q=2x$:
 
 ```python
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def q(x):
     return x * x
 
@@ -108,7 +108,7 @@ $$
 In Euclidean 3-space the following acceptance example checks operand order and normalization.
 
 ```python
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def area(a, b):
     return a ^ b
 
@@ -132,7 +132,7 @@ $$
 For the square and identity functions in Euclidean 3-space, the API gives
 
 ```python
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def identity(x):
     return x
 
@@ -146,11 +146,11 @@ assert ((d * a) * identity)(x) == -a
 For a unit tangent blade field $I(x)$, the shape bivector $S_a=I^{-1}(a\cdot\partial)I$ measures how the blade turns along $a$. On the unit sphere, choose $I(x)=x e_{123}$. Both the direction and the point can stay open:
 
 ```python
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def I(x: Vector):
     return x * alg.pss
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def S(a: Vector, x: Vector):
     return I(x).inv() * ((a | alg.derivative(x)) * I)
 ```

@@ -71,7 +71,7 @@ def test_geom_func_prints_its_arguments_and_only_a_declared_output_type(alg, x, 
     f(x, y, z)
     assert repr(f) == 'f(MultiVector, MultiVector, MultiVector)'
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a: Vector, b: Bivector) -> Vector:
         return a | b
 
@@ -105,7 +105,7 @@ def test_specialization_replaces_the_declared_type(pga3d):
 
 
 def test_string_hint_is_the_starting_specialization(alg, x, z):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a: 'Vector', b):
         return a * b
 
@@ -114,7 +114,7 @@ def test_string_hint_is_the_starting_specialization(alg, x, z):
 
 
 def test_specialization_does_not_cast_its_inputs(pga3d):
-    @pga3d.add_operator(symbolic=True)
+    @pga3d.geometric_function
     def identity(a):
         return a
 

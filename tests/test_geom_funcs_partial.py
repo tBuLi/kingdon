@@ -13,7 +13,7 @@ def product(a, b):
 
 GEOMETRIC_FUNCTIONS = {
     'symbolic=False': lambda: (alg := Algebra(2), alg.add_operator(product, symbolic=False)),
-    'custom codegen_symbolcls': lambda: (alg := Algebra(2), alg.add_operator(product, symbolic=True, codegen_symbolcls=sympy.Symbol)),
+    'custom codegen_symbolcls': lambda: (alg := Algebra(2), alg.geometric_function(product, symbolic=True, codegen_symbolcls=sympy.Symbol)),
     'large built-in': lambda: (alg := Algebra(7), alg.gp),
 }
 

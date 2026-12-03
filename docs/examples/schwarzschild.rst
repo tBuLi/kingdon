@@ -20,13 +20,13 @@ The connection depends on position through :math:`u` and the spatial unit vector
     ...     ar = -(a | radial)
     ...     return u, radial, spatial, ar
     ...
-    >>> @sta.add_operator(symbolic=True)
+    >>> @sta.geometric_function
     ... def omega(a: Vector, y: Vector):
     ...     u, radial, spatial, ar = radial_parts(a, y)
     ...     inv_r = u * u / (2 * M)
     ...     return (3 * ar * radial / 2 - spatial) * et * u * inv_r
     ...
-    >>> @sta.add_operator(symbolic=True)
+    >>> @sta.geometric_function
     ... def L_y(a: Vector, y: Vector):
     ...     u, radial, spatial, ar = radial_parts(a, y)
     ...     inv_r = u * u / (2 * M)
@@ -43,7 +43,7 @@ For constant argument vectors :math:`a,b`, the frame derivatives satisfy :math:`
 
 ::
 
-    >>> @sta.add_operator(symbolic=True)
+    >>> @sta.geometric_function
     ... def curvature(a: Vector, b: Vector, y: Vector):
     ...     wa, wb = omega(a, y), omega(b, y)
     ...     c = (a | wb) - (b | wa)
@@ -67,14 +67,14 @@ The radial spacetime bivector and its dual have eigenvalue :math:`-2M/r^3`. The 
     >>> y = (2 * M / r)**0.5 * et + er
     >>> sigma_r = er * et
     >>> R = curvature(None, None, y)
-    >>> @sta.add_operator(symbolic=True)
+    >>> @sta.geometric_function
     ... def schwarzschild(B):
     ...     return -(B + 3 * sigma_r * B * sigma_r) * M / (2 * r**3)
     ...
     >>> for a, b in combinations(sta.frame, 2):
     ...     assert R(a, b) == schwarzschild(a ^ b)
     ...
-    >>> @sta.add_operator(symbolic=True)
+    >>> @sta.geometric_function
     ... def R_ab(a: Vector, b: Vector):
     ...     return schwarzschild(a ^ b)
     ...
