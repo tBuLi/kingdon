@@ -426,9 +426,13 @@ class GeometricFunction:
         return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.operator.codegen_input_types.values())
 
     @cached_property
-    def _curried_arguments(self) -> dict[int, MultiVector]:
+    def _curried_arguments(self) -> dict[int, MultiVector | TapeRecorder]:
         """The values of this geometric function’s curried arguments, keyed by their positions in the original operator."""
-        return {i: arg for i, arg in enumerate(self.arguments) if isinstance(arg, MultiVector)}
+        return {i: arg for i, arg in enumerate(self.arguments) if isinstance(arg, (MultiVector, TapeRecorder))}
+
+    @cached_property
+    def _has_curried_tape(self):
+        return any(isinstance(arg, TapeRecorder) for arg in self.arguments)
 
     def _calculate_coefficients(self, code):
         """Calculate the coefficients of this geometric function in its open arguments from the values of its curried arguments."""
@@ -468,6 +472,8 @@ class GeometricFunction:
         return _print_template(self.operator).format(*arguments) + (f' -> {output.__name__}' if output not in (inspect.Signature.empty, self.algebra.mvtype) else '')
 
     def __call__(self, *args):
+        if self._has_curried_tape:
+            return _bind_arguments(self, *args)
         # Multivectors and plain numbers first and a list comprehension, which is inlined, because this is the hot path.
         if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):
             return self.codes(*args)
@@ -595,7 +601,7 @@ class DifferentialOperator:
     """
     function: GeometricFunction
     positions: tuple[int]
-    value: MultiVector | None = None
+    value: MultiVector | TapeRecorder | None = None
 
     __array_priority__ = MultiVector.__array_priority__
     __mul__ = MultiVector.gp
@@ -631,7 +637,7 @@ class DifferentialOperator:
 
         operands = _print_template(operator), ''.join(f'∂{p}' for p in reversed(positions))
         template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
-        hints = [*operator.codegen_input_types.values(), *(h for h, a in zip(function.codegen_input_types.values(), function.arguments) if isinstance(a, MultiVector))]
+        hints = [*operator.codegen_input_types.values(), *(h for h, a in zip(function.codegen_input_types.values(), function.arguments) if not isinstance(a, MultiVectorType))]
         key = 'derivative', id(function.operator), tuple(function._curried_arguments), positions, types, product, right
         root = _cached(f._geometric_functions, key, lambda: _geometric_function_of(algebra, template, derivative, hints, **_codegen_options(operator)))
         narrowed = dict(zip(positions, types))
@@ -743,13 +749,15 @@ def _bind_arguments(f: GeometricFunction, *args):
     """
     if len(args) > f.arity:
         raise TypeError(f'{f!r} takes {f.arity} arguments, but was given {len(args)}.')
-    if any(isinstance(arg, TapeRecorder) for arg in args):
-        return _record_on_tape(f, args)
     if any(isinstance(arg, DifferentialOperator) for arg in args):
         return _bind_differential_operator(f, args)
     if any(isinstance(arg, GeometricFunction) for arg in args):
         return _compose(f, args)
     if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
+        if f._has_curried_tape:
+            return _record_on_tape(f.operator, _with_curried(f, args))
+        if any(isinstance(arg, TapeRecorder) for arg in args):
+            return _record_on_tape(f.codes, args)
         return f.codes(*args)
     args = iter(args)
     return _with_arguments(f, tuple(_bind_argument(f.algebra, a, next(args, None)) if isinstance(a, MultiVectorType) else a for a in f.arguments))
@@ -765,11 +773,11 @@ def _bind_argument(algebra, declared: type, arg):
         return declared
     if isinstance(arg, MultiVectorType):
         return arg
-    mv = arg if isinstance(arg, MultiVector) else Scalar.fromkeysvalues(algebra, (0,), [arg])
+    mv = arg if isinstance(arg, (MultiVector, TapeRecorder)) else Scalar.fromkeysvalues(algebra, (0,), [arg])
     if mv.algebra != algebra:
         raise AlgebraError("Cannot multiply elements of different algebra's.")
     # Times one copies an array, keeps a tensor in its autograd graph and is the same number or symbol, so the geometric function keeps the value it was given.
-    return mv.map(lambda v: v * 1)
+    return mv if isinstance(mv, TapeRecorder) else mv.map(lambda v: v * 1)
 
 
 def _with_arguments(f: GeometricFunction, arguments: tuple) -> GeometricFunction:
@@ -789,7 +797,7 @@ def _with_arguments(f: GeometricFunction, arguments: tuple) -> GeometricFunction
     return new
 
 
-def _record_on_tape(f: GeometricFunction, args) -> TapeRecorder:
+def _record_on_tape(operator: OperatorDict, args) -> TapeRecorder:
     """
     The tape of a geometric function on tapes, for a function added with
     :code:`symbolic=False` that calls it. It calls the code of the
@@ -797,9 +805,9 @@ def _record_on_tape(f: GeometricFunction, args) -> TapeRecorder:
     algebra. Captured coefficients live in that namespace so they retain
     their type.
     """
-    algebra = f.algebra
+    algebra = operator.algebra
     tapes = [arg if isinstance(arg, TapeRecorder) else TapeRecorder.from_constant(algebra, arg) for arg in args]
-    code = _code_for(f.codes, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
+    code = _code_for(operator, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
     name = code.func.__name__
     while algebra.numspace.setdefault(name, code.wrapped_func) is not code.wrapped_func:
         name += '_'

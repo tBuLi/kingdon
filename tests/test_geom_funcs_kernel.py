@@ -56,7 +56,7 @@ def coefficients(mv, keys):
 
 def test_only_an_extensor_has_a_kernel(alg, f):
     """ The constant term keeps every degree below two, and a kernel would silently lose it. """
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def affine(a, b):
         return a * b + 1
 
@@ -82,7 +82,7 @@ def test_multilinearity_is_checked_only_when_the_kernel_is_asked_for(alg):
     """ The check is a symbolic pass through the operator, so a second pass before asking would be the check. """
     calls = []
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def nonlinear(a):
         calls.append(1)
         return a * a
@@ -131,7 +131,7 @@ def test_kernel_of_a_curried_batch_keeps_its_batch(alg, f):
 
 
 def test_kernel_keeps_the_batch_of_an_unused_argument(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def vector_part(x: Bivector[4], y: Vector):
         return (x + y).grade(1)
 
@@ -149,7 +149,7 @@ def test_kernel_keeps_the_batch_of_an_unused_argument(alg):
 
 
 def test_kernel_broadcasts_surviving_coefficients_to_the_whole_batch(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def scaled(x, s, y):
         return s * y
 
@@ -205,7 +205,7 @@ def test_kernel_of_a_geom_func_that_is_not_an_extensor_raises_type_error(alg):
 
 
 def test_list_returning_operators_raise_on_kernel(alg, f):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def list_gp(a, b) -> list[MultiVector]:
         return [a * b, b * a]
 
@@ -231,7 +231,7 @@ def test_non_broadcastable_curried_arguments_raise_at_currying(alg, f):
 def test_curried_extensor_in_a_large_algebra_keeps_its_kernel():
     alg = Algebra(7)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function(symbolic=True)
     def product(a, b):
         return a * b
 

@@ -18,6 +18,7 @@ from kingdon.codegen import (
 )
 import kingdon.operators as ops
 from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
+from kingdon.taperecorder import TapeRecorder
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -350,11 +351,13 @@ class Algebra:
         if len(selected) != 1:
             raise TypeError('Select one vector argument to differentiate.')
         (position, argument), = selected
-        value = argument if isinstance(argument, MultiVector) else None
+        value = argument if isinstance(argument, (MultiVector, TapeRecorder)) else None
         if value is not None:
             if value.algebra != self:
                 raise AlgebraError('The derivative and its argument belong to different algebras.')
-            argument = Vector if value.grades == (1,) and not isinstance(value, Vector) else type(value)
+            argument = value.mvtype if isinstance(value, TapeRecorder) else type(value)
+            if not issubclass(argument, Vector) and value.grades == (1,):
+                argument = Vector
         if not isinstance(argument, MultiVectorType) or not issubclass(argument, Vector):
             raise TypeError('The selected derivative argument must be a vector or a vector type.')
         return DifferentialOperator(self._vector_derivative(argument), (position,), value)
@@ -406,7 +409,7 @@ class Algebra:
         warnings.warn("Use @alg.add_operator instead of @alg.register", FutureWarning)
         return self.add_operator(expr, name=name, symbolic=symbolic)
 
-    def add_operator(self, expr=None, /, *, name=None, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+    def add_operator(self, expr=None, /, *, name=None, register=True, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
         """
         Add a new operator to the algebra, compiled to optimize its execution times.
         The function must accept multivectors as input arguments and is assumed to either
@@ -445,6 +448,7 @@ class Algebra:
         :param expr: Python function of a valid kingdon GA expression.
         :param name: (optional) name by which the function will be known to the algebra.
             By default, this is the `expr.__name__`.
+        :param register: Store the function in the algebra's operator registry.
         :param symbolic: (optional) If true, the expression is symbolically optimized.
             By default this is False, given the cost of optimizing large expressions.
         :param codegen_symbolcls: (optional) The class to use for symbolic multivectors.
@@ -461,27 +465,27 @@ class Algebra:
         """
         inspect.signature(lambdifier or self.lambdifier).bind_partial(**lambdifier_kwargs)
 
-        def wrap(expr, name=None, symbolic=False):
-            if name is None:
-                name = expr.__name__
+        def wrap(expr):
+            op_name = expr.__name__ if name is None else name
 
             if not symbolic:
                 if self.large:
                     raise TypeError('A large algebra has no compiled operators to record, use `symbolic=True`.')
-                self.registry[name] = GeometricFunction(OperatorDict(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
+                function = GeometricFunction(OperatorDict(op_name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
             else:
-                self.registry[name] = GeometricFunction(OperatorDict(
-                    name, codegen=expr, algebra=self,
+                function = GeometricFunction(OperatorDict(
+                    op_name, codegen=expr, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
                     lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs))
-            return self.registry[name]
+            if register:
+                self.registry[op_name] = function
+            return function
 
-        # See if we are being called as @add_operator or @add_operator()
-        if expr is None:  # Called as @add_operator()
-            return partial(wrap, name=name, symbolic=symbolic)
+        return wrap if expr is None else wrap(expr)
 
-        # Called as @add_operator
-        return wrap(expr, name=name, symbolic=symbolic)
+    def geometric_function(self, expr=None, /, **kwargs):
+        """Create a geometric function with the same options as :meth:`add_operator`, without registering it."""
+        return self.add_operator(expr, register=False, **kwargs)
 
     def compile(self, expr=None, /, *mvs, symbolic=True, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs) -> CompiledExpression:
         """

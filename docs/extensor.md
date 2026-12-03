@@ -5,14 +5,14 @@ The user documentation is `docs/geom_funcs.rst`.
 
 ## Geometric functions from GA operations
 
-Geometric functions are created with the existing ``add_operator`` syntax.
+Geometric functions are created with ``@alg.geometric_function``.
 Kingdon generates the code of an operator the first time it is called with given input types, and leaves out every term that is identically zero, so the generated code of an extensor of one argument is in effect a sparse matrix.
 
 A simple first extensor might look like this:
 ```py
 >>> from kingdon import Algebra, Vector, Bivector
 >>> alg = Algebra(2)
->>> @alg.add_operator(symbolic=True)
+>>> @alg.geometric_function
 ... def f(a, b, c):
 ...     return a * b * c
 ```
@@ -35,7 +35,7 @@ It is a description, not a check: ``m`` still works on any multivector, just as 
 The same holds for type hints on the function, and for ``R >> Vector``.
 
 ``m(x, y, z)`` and ``f(x, y, z)`` run the same generated code, because ``m`` shares the compile cache of ``f``, and ``f(Vector, Vector, Bivector)`` always returns the same ``m``.
-Only ``f`` is in the operator registry; a specialization is a view of it.
+Both the function and its specializations stay outside the algebra’s operator registry.
 
 ### Currying
 
@@ -58,21 +58,21 @@ After currying, ``g`` and ``h`` are equivalent to the following:
 ```py
 x = alg.vector(name='x')
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def g(b, c):
     return x * b * c
 
-@alg.add_operator(symbolic=True)
+@alg.geometric_function
 def h(a, c):
     return a * x * c
 ```
-Kingdon keeps ``x`` symbolic and factors the result in two: the parts that use only ``x`` are calculated once, and the parts that use the remaining arguments are calculated in every call.
+With ``@alg.geometric_function(symbolic=True)``, Kingdon keeps ``x`` symbolic and factors the result in two: the parts that use only ``x`` are calculated once, and the parts that use the remaining arguments are calculated in every call.
 An operator with a ``codegen_symbolcls`` of its own cannot be factored, like one with ``symbolic=False``, see below.
 For a rotation ``R = r + s e12`` in ``Algebra(2)``, the generated code of ``alg.sw(R)`` reads ``e1: K0*y2 + K1*y1`` and ``e2: K1*y2 - K0*y1``, where the curried coefficients ``K0`` and ``K1`` are calculated once.
 This is only faster when ``x`` enters the operation non-linearly, as the ``R`` in ``R >> y`` does.
 For ``x * y`` there is nothing to calculate in advance.
 
-The code is compiled once per type of ``x``, not per value, so currying ``f`` with many different vectors, such as ``[f(x) for x in xs]``, compiles only once; each new ``x`` only calculates its own coefficients.
+With symbolic compilation, the code is compiled once per type of ``x``, so currying ``f`` with many different vectors, such as ``[f(x) for x in xs]``, compiles only once; each new ``x`` only calculates its own coefficients.
 The values of ``x`` may be numbers, arrays or symbols.
 ``g`` stores a copy of ``x``, so changing ``x`` afterwards does not change ``g``; curry again to use the new value.
 An operator with ``symbolic=False`` cannot be factored, so ``f(x)`` only stores ``x`` and passes it on when the result is called; nothing is calculated in advance.

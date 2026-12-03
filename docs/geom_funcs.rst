@@ -4,14 +4,14 @@ Geometric functions
 
 Each operator in :code:`kingdon` is a *geometric function*: a function from multivectors to a multivector.
 You can call a geometric function, restrict it to specific input types, curry it, compose it with other geometric functions, and get its kernel if it is an extensor.
-You make a geometric function with :meth:`~kingdon.algebra.Algebra.add_operator`.
+Use :meth:`~kingdon.algebra.Algebra.geometric_function` for a standalone function, or :meth:`~kingdon.algebra.Algebra.add_operator` to register it on the algebra.
 The built-in operators, such as :code:`alg.gp` and :code:`alg.sw`, are geometric functions too.
 
 ::
 
     >>> from kingdon import Algebra, MultiVector, Vector, Bivector
     >>> alg = Algebra(2)
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def f(a, b, c):
     ...     return a * b * c
     >>> f
@@ -27,7 +27,7 @@ The number of open arguments of a geometric function is its *arity*.
 Kingdon generates the code of a geometric function at the first call with given types and keys of the inputs.
 
 .. note::
-    All of this works with :code:`symbolic=True` and with the default :code:`symbolic=False`, in small and in large algebras.
+    Both decorators default to :code:`symbolic=False`. In a large algebra, custom functions require :code:`symbolic=True`.
     The only difference is what currying calculates in advance: a geometric function without a symbolic compile calculates nothing, see `Partial application`_.
 
 Evaluation
@@ -82,8 +82,7 @@ Currying works for any coefficient type, such as numbers, arrays and :mod:`sympy
 A curried :code:`torch` tensor stays in the autograd graph.
 The geometric function keeps a copy of the value, so a later change of :code:`a` in place does not change :code:`f(a)`.
 
-If the curried argument enters the operation non-linearly, 
-currying has the benefit of making each call cheaper.
+With symbolic compilation, currying can make each call cheaper when the curried argument enters the operation non-linearly.
 For example, in the sandwich product :code:`R >> y`, the rotor :code:`R` enters two times.
 Kingdon calculates the parts of the calculation that use only :code:`R` one time, and uses them again in each call.
 These parts are the *curried coefficients*, :code:`K_0` and :code:`K_1` in the generated code:
@@ -149,7 +148,7 @@ The only difference is that there is no performance improvement due to currying.
     MultiVector[(4,)]
 
 A large algebra has no multivector types, so a specialization describes nothing there.
-An operator that you make with :code:`add_operator(symbolic=True)` curries in a large algebra too.
+A function that you make with :code:`@alg.geometric_function(symbolic=True)` curries in a large algebra too.
 
 Shape
 -----

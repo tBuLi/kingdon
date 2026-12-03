@@ -64,6 +64,12 @@ class TapeRecorder:
         algebra.numspace[name] = value.values()
         return cls(algebra, name, value.keys(), type(value), shape=value.shape)
 
+    @property
+    def type_layout(self):
+        return self.algebra._type_layouts.get(self.mvtype, {})
+
+    grades = MultiVector.grades
+
     def keys(self):
         return self._keys
 

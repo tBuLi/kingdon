@@ -23,6 +23,7 @@ from sympy import sympify
 
 from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial
 from kingdon.multivector import MultiVector, MultiVectorType, fits_type_shape
+from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
@@ -304,6 +305,8 @@ def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) ->
     namespace = algebra.numspace
 
     res = codegen(*tapes)
+    if isinstance(res, MultiVector):
+        res = TapeRecorder.from_constant(algebra, res)
     name = _function_name(name or codegen.__name__, tapes)
     header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]

@@ -85,7 +85,7 @@ def test_kernel_on_bivectors_is_the_second_compound_of_the_kernel():
     """ Each entry is the minor of the rows and columns that the output and input blade name. """
     alg = Algebra(3, values_asarray=np.asarray)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f(a: Vector) -> Vector:
         return a + (alg.blades.e12 | a)
 
@@ -100,23 +100,23 @@ def test_kernel_on_bivectors_is_the_second_compound_of_the_kernel():
 
 
 def test_not_outermorphisms(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def too_many_arguments(a: Vector, b: Vector):
         return a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def wrong_argument_type(a: Bivector):
         return a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def not_linear(a: Vector):
         return a ** 2
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def wrong_output(a: Vector) -> Bivector:
         return alg.blades.e12
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def other_output(a: Vector):
         return a ^ alg.blades.e3
 

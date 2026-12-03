@@ -15,7 +15,7 @@ from .test_cse import get_op_counts
 def add_f(alg, calls=None):
     calls = [] if calls is None else calls
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function(symbolic=True)
     def f(u, v, w):
         calls.append(1)
         return u * v * w
@@ -64,7 +64,7 @@ BINDINGS = {
 
 @pytest.mark.parametrize('symbolcls', [None, sympy.Symbol])
 def test_curried_set_preserves_the_destination(alg, symbolcls):
-    @alg.add_operator(symbolic=True, codegen_symbolcls=symbolcls)
+    @alg.geometric_function(symbolic=True, codegen_symbolcls=symbolcls)
     def put(x, dst, y):
         dst.set(x * y)
 
@@ -93,7 +93,7 @@ def test_every_order_of_binding_agrees_with_the_full_call():
 
 
 def test_currying_an_operator_made_from_a_lambda_or_a_partial(alg, x, y):
-    for f in (alg.add_operator(lambda a, b: a * b, symbolic=True), alg.add_operator(partial(operator.mul), name='mul', symbolic=True)):
+    for f in (alg.geometric_function(lambda a, b: a * b), alg.geometric_function(partial(operator.mul), name='mul')):
         assert same(f(x)(y), x * y)
 
 
@@ -102,12 +102,11 @@ def test_curried_geom_func_is_the_same_type_as_the_geom_func(alg, x):
 
 
 def test_specializations_and_curried_geom_funcs_stay_out_of_the_registry(alg, x):
-    f = add_f(alg)
     names = set(alg.registry)
+    f = add_f(alg)
     f(Vector)
     f(x)
     assert set(alg.registry) == names
-    assert alg.registry['f'] is f
 
 
 def test_currying_a_number_treats_it_as_a_scalar(alg, y):
@@ -133,7 +132,7 @@ def test_curried_numerator_and_denominator_agree_with_the_direct_division(alg):
 
 
 def test_skipping_an_argument_of_a_scaled_product_gives_the_direct_result(alg, x, y):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def q(a, b):
         return (2 * a) @ b
 
@@ -164,7 +163,7 @@ def test_currying_a_new_value_with_the_same_keys_compiles_nothing(alg, x, y, z):
 def test_empty_curried_coefficients_without_cse(wrapped):
     alg = Algebra(2, cse=False, wrapper=pytest.importorskip('numba').njit if wrapped else None)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function(symbolic=True)
     def second(a, b):
         return b
 
@@ -215,7 +214,7 @@ def test_currying_under_numba():
 def test_symbolic_geom_func_in_a_large_algebra_curries():
     alg = Algebra(7)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function(symbolic=True)
     def product(a, b):
         return a * b
 

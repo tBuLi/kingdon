@@ -14,11 +14,11 @@ On the unit sphere in Euclidean 3-space the tangent blade is a bivector. Choose 
     >>> from kingdon import Algebra, Vector
     >>> alg = Algebra(3)
     >>> e1, e2, e3 = alg.frame
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def I(x: Vector):
     ...     return x * alg.pss
     ...
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def S(a: Vector, x: Vector):
     ...     return I(x).inv() * ((a | alg.derivative(x)) * I)
     ...
@@ -46,16 +46,16 @@ For the tangent vector field :math:`A(x)=x\times(e_{12}+e_{23})` at :math:`x=e_1
 
 ::
 
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def P(B, x: Vector):
     ...     Ix = I(x)
     ...     return B.lc(Ix) * Ix.inv()
     ...
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def A(x: Vector):
     ...     return x.cp(e1 * e2 + e2 * e3)
     ...
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def DA(a: Vector, x: Vector):
     ...     return P((a | alg.derivative(x)) * A, x)
     ...
@@ -71,7 +71,7 @@ Equation (19.9) forms the shape commutator :math:`C(a\wedge b)=S_a\times S_b`. I
 
 ::
 
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def R_surface(a: Vector, b: Vector, x: Vector):
     ...     return P(S(a, x).cp(S(b, x)), x)
     ...
