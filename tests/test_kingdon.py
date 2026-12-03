@@ -1180,6 +1180,26 @@ def test_nested_algebra_print():
     x = dalg2.multivector(e=x, e0=1)
     assert str(x ** 2) == "((x**2) + (2*x) 𝐞₀) + ((2*x) + 2 𝐞₀) 𝒇₀"
 
+def test_repr_latex_symbolic(vga3d):
+    x = vga3d.vector(name='x')
+    assert x._repr_latex_() == (
+        r'$\displaystyle x_{1} e_{1} + x_{2} e_{2} + x_{3} e_{3}$'
+    )
+    a = Symbol('a')
+    y = vga3d.multivector(e=a + 1, e12=sin(a) / 2)
+    assert y._repr_latex_() == (
+        r'$\displaystyle \left(a + 1\right) + \frac{\sin{\left(a \right)}}{2} e_{12}$'
+    )
+
+def test_repr_latex_numeric_and_zero(vga3d):
+    assert vga3d.vector(e1=1, e2=2.5)._repr_latex_() == r'$\displaystyle 1 e_{1} + 2.5 e_{2}$'
+    assert vga3d.multivector()._repr_latex_() == r'$\displaystyle 0$'
+
+def test_repr_latex_array_coefficients_fall_back(vga3d):
+    v = vga3d.vector(e1=np.ones(2), e2=np.zeros(2))
+    assert v._repr_latex_() is None
+    assert str(v)
+
 def test_free_symbols(vga3d):
     X = vga3d.multivector()
     assert X.free_symbols == set()
