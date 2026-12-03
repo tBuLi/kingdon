@@ -91,6 +91,12 @@ def test_vector_derivatives_of_product(vectors):
     assert same((product * dx)(x, y), -y)
     assert same((dy * product)(x, y), -x)
     assert same((product * dy)(x, y), 3 * x)
+    # The same product as an extensor from its kernel.
+    k = product(Vector, Vector).kernel(Vector, Vector)
+    assert same((dx * k)(x, y), (dx * product)(x, y))
+    assert same((k * dx)(x, y), (product * dx)(x, y))
+    assert same((dy * k)(x, y), (dy * product)(x, y))
+    assert same((k * dy)(x, y), (product * dy)(x, y))
 
 
 def test_derivative_of_curried_product(vectors):
