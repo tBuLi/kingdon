@@ -544,6 +544,45 @@ class MultiVector(metaclass=MultiVectorType):
         )
         return str_repr or '0'
 
+    def _latex(self):
+        """ LaTeX of this multivector: its values through sympy, its blades as :code:`e_{12}`. """
+        layout = self.type_layout
+
+        if not len(self.values()) and not layout:
+            return '0'
+
+        def print_value(val):
+            if isinstance(val, sp.Expr):
+                s = sp.latex(val)
+                # A sum keeps its brackets, or `x + y e₁` would read as x + (y e₁).
+                return rf'\left({s}\right)' if isinstance(val, sp.Add) else s
+            return str(val)
+
+        def print_key(blade):
+            if blade == 'e':
+                return '1'
+            return f'e_{{{blade[1:]}}}'
+
+        if layout:
+            self_dict = dict(self.items())
+            keysvals = [(k, self_dict[k] if v is ... else v)
+                        for k, v in layout.items()
+                        if v is not ... or k in self_dict]
+        else:
+            keysvals = list(self.items())
+
+        canon_sorted_vals = {print_key(self.algebra.bin2canon[key]): val
+                             for key, val in keysvals}
+        latex_repr = ' + '.join(
+            [f'{print_value(val)} {blade}' if blade != '1' else print_value(val)
+             for blade, val in canon_sorted_vals.items() if (val.any() if hasattr(val, 'any') else val)]
+        )
+        return latex_repr or '0'
+
+    def _repr_latex_(self):
+        """ How IPython and Jupyter show this multivector: the whole expression typeset. """
+        return f'${self._latex()}$'
+
     def _repr_pretty_(self, p, cycle):
         if cycle:
             p.text(f'{self.__class__.__name__}(...)')
