@@ -431,7 +431,7 @@ def unflatten(template, flat):
     return walk(template)
 
 
-def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, denom_simplified, output_mv_idx=None):
+def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, denom_simplified, output_mv_idx=None, namespace=None):
     """
     Build a Python function from pre-computed polynomial CSE results.
 
@@ -442,6 +442,7 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
     :param numer_simplified: simplified numerator poly_args per expression.
     :param denom_simplified: simplified denominator poly_args, or None.
     :param output_mv_idx: index into the argument list of the MV to write the result into (for set-style codegen).
+    :param namespace: Execution namespace dict, see :func:`_compile_and_cache`.
     :return: compiled function with docstring containing op counts.
     """
     names = list(args_dict)
@@ -480,7 +481,14 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
         body_lines.append(f'    return {ret_str}')
 
     header = f'def {funcname}({", ".join(names)}):'
-    return _build_and_cache_func(header, body_lines, funcname)
+    return _build_and_cache_func(header, body_lines, funcname, namespace)
+
+
+def _elementary_function_names(exprs) -> set[str]:
+    """ The names of the elementary functions that the expressions call, also inside their arguments. """
+    functions = set().union(*(e.elementary_functions() for e in exprs if isinstance(e, RationalPolynomial)))
+    return {f.name for f in functions} | _elementary_function_names([f.arg for f in functions]) if functions else set()
+
 
 def lambdify(
         args: dict,
@@ -490,6 +498,7 @@ def lambdify(
         func_printer=None,
         cse=False,
         output_mv_idx: int | None = None,
+        namespace: dict | None = None,
     ):
     """
     Function that turns symbolic expressions into Python functions. Heavily inspired by
@@ -533,12 +542,17 @@ def lambdify(
         This typically greatly improves performance and reduces numba's initialization time.
     :param output_mv_idx: Index of the multivector that stores the result returned by the codegen function.
         If :code:`None`, the generated function will return the values of the multivector.
+    :param namespace: The namespace the generated code runs in, which supplies the implementations of elementary
+        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`numspace`.
     :return: Function that represents that can be used to calculate the values of exprs.
     """
     cses, _exprs = [], exprs
     cse_pairs, numer_simplified, denom_simplified = None, None, None
 
     flattened_exprs = flatten(exprs)
+    missing = _elementary_function_names(flattened_exprs) - (namespace or {}).keys()
+    if missing:
+        raise NameError(f"The generated code calls {', '.join(sorted(missing))}; give the algebra an implementation, e.g. Algebra(..., numspace={{'cos': numpy.cos}}).")
     if exprs and all(isinstance(e, RationalPolynomial) for e in flattened_exprs):
         if cse:
             non_unit = [e for e in flattened_exprs if e.denom != 1]
@@ -548,7 +562,7 @@ def lambdify(
 
                 if printer is None and func_printer is None:
                     return _lambdify_poly_cse(args, exprs, funcname, cse_pairs, numer_simplified, denom_simplified,
-                                              output_mv_idx=output_mv_idx)
+                                              output_mv_idx=output_mv_idx, namespace=namespace)
 
     tosympy = lambda x: type(x)(tosympy(v) for v in x) if isinstance(x, (list, tuple)) else x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
     if cse_pairs is not None:
@@ -587,7 +601,7 @@ def lambdify(
     funcstr = func_printer.doprint(funcname, iterable_args, names, _exprs, cses=cses, output_mv_idx=output_mv_idx)
 
     # Provide lambda expression with builtins, and compatible implementation of range
-    namespace = {'builtins': builtins, 'range': range, **(printer.namespace if hasattr(printer, 'namespace') else {})}
+    namespace = {'builtins': builtins, 'range': range, **(namespace or {}), **(printer.namespace if hasattr(printer, 'namespace') else {})}
 
     func = _compile_and_cache(funcstr, funcname, namespace)
     func.__module__ = __name__

@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from kingdon.polynomial import Polynomial, RationalPolynomial, compare, extract_coefficients
+from kingdon.polynomial import Polynomial, RationalPolynomial, compare, cos, extract_coefficients, sin
 from kingdon.reductions import tree_sum
 
 
@@ -168,6 +168,11 @@ def test_diff_polynomial(poly, var, expected):
 ])
 def test_diff_rational_polynomial(rp, var, expected):
     assert rp.diff(var) == expected
+
+
+def test_diff_elementary_function_by_chain_rule():
+    t = RationalPolynomial.fromname('t')
+    assert cos(t * t).diff('t') == -2 * sin(t * t) * t
 
 
 @pytest.mark.parametrize("cls", [Polynomial, RationalPolynomial])

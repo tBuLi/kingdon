@@ -430,18 +430,84 @@ def test_torus_knot_velocity_is_directional_derivative():
     class Parameters(Vector):
         layout = {'e1': ..., 'e2': ...}
 
-    pga = Algebra(3, 0, 1, extra_types=[Parameters])
-    e01, e12, e13 = pga.blades.e01, pga.blades.e12, pga.blades.e13
+    pga = Algebra(3, 0, 1, extra_types=[Parameters], numspace={'cos': np.cos, 'sin': np.sin, 'sqrt': np.sqrt})
+    e1, e2, e01, e12, e13 = pga.blades.e1, pga.blades.e2, pga.blades.e01, pga.blades.e12, pga.blades.e13
 
     def circle(u: float, axis: Bivector, radius: float) -> Bireflection:
         return (np.pi * u * axis).exp() * (radius / 2 * e01).exp()
 
     @pga.geometric_function(symbolic=True)
     def torus(x: Parameters):
-        return circle(x.e1, e12, 1) * circle(x.e2, e13, 0.25)
+        return circle(x | e1, e12, 1) * circle(x | e2, e13, 0.25)
 
     p, q, t = 2, 3, 0.3
     a = pga.parameters([p, q])
     # A circle C(u) = exp(πu axis) T_r has derivative π axis C(u).
     knot_velocity = p * np.pi * e12 * torus(t * a) + q * circle(t * p, e12, 1) * np.pi * e13 * circle(t * q, e13, 0.25)
     assert same(((a | pga.derivative(Vector)) * torus)(t * a), knot_velocity)
+
+
+
+def test_elementary_function_needs_an_implementation():
+    pga = Algebra(3, 0, 1)
+
+    @pga.geometric_function(symbolic=True)
+    def rotor(x: Vector):
+        return ((x | pga.blades.e1) * pga.blades.e12).exp()
+
+    with pytest.raises(NameError, match='cos'):
+        rotor(pga.vector([0, 1, 0, 0]))
+
+
+def test_chain_rule_through_norm():
+    vga2d = Algebra(2)
+    x = vga2d.vector([3, 4])
+
+    @vga2d.geometric_function
+    def magnitude(x: Vector):
+        return x.norm()
+
+    assert same(magnitude.differential(x)(x), vga2d.scalar([5]))
+    assert same((vga2d.derivative(Vector) * magnitude)(x), x / 5)
+
+
+def test_variation_along_coordinate_the_point_does_not_store():
+    e1, e2, _ = alg.frame
+    d = alg.derivative(Vector)
+    assert same((d * identity(Vector))(alg.vector({'e1': 1})), alg.scalar([3]))
+    assert same(identity.differential(e1)(e2), e2)
+
+
+def test_derivative_space_survives_caching():
+    class Vector2D(Vector):
+        layout = {'e1': ..., 'e2': ...}
+
+    for order in ((Vector2D, Vector), (Vector, Vector2D)):
+        algebra = Algebra(3, extra_types=[Vector2D])
+
+        @algebra.geometric_function
+        def position(x):
+            return x
+
+        x = algebra.vector([1, 2, 3])
+        for space in order:
+            assert same((algebra.derivative(space) * position)(x), algebra.scalar([{Vector2D: 2, Vector: 3}[space]]))
+
+
+def test_grades_of_vector_product_in_large_algebra():
+    assert Algebra(7).gp(Vector, Vector).grades == (0, 2)
+
+
+def test_bilinear_derivative_methods():
+    x = alg.vector(name='x')
+    d = alg.derivative(Vector)
+    for name in ('gp', 'ip', 'op', 'cp', 'acp', 'lc', 'rc', 'sp', 'rp'):
+        assert same(getattr(d, name)(square)(x), getattr(alg, name)(d, square)(x))
+
+
+def test_division_must_give_finite_order():
+    x = alg.vector(name='x')
+    d = alg.derivative(Vector)
+    assert same(((d / (1 + (d ^ d))) * square)(x), (d * square)(x))
+    with pytest.raises(TypeError):
+        alg.blades.e1 / d
