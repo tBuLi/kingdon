@@ -73,6 +73,8 @@ class Algebra:
         :class:`~kingdon.polynomial.RationalPolynomial` class.
     :param lambdifier: The function that turns the symbolic expressions of an operation into a python function.
         Defaults to :func:`~kingdon.codegen.lambdify`; provide your own to take over code generation entirely.
+    :param numspace: The namespace the generated code runs in. It supplies the implementations of the elementary
+        functions that symbolic code calls, e.g. :code:`numspace={'cos': numpy.cos, 'sin': numpy.sin, 'sqrt': numpy.sqrt}`.
     :param simp_func: This function is applied as a filter function to every multivector coefficient.
     :param pretty_blade: character to use for basis blades when pretty printing to string. Default is 𝐞.
     :param large: if true this is considered a large algebra. This means various cashing options are removed to save
@@ -168,7 +170,7 @@ class Algebra:
             self.full_layout = graded
 
         if self.lambdifier is None:
-            self.lambdifier = lambdify
+            self.lambdifier = partial(lambdify, namespace=self.numspace)
 
         if self.signature is not None:
             counts = Counter(self.signature)

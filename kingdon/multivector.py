@@ -14,6 +14,7 @@ import sympy as sp
 from sympy.utilities.iterables import iterable
 
 import kingdon.operators as ops
+import kingdon.polynomial as polynomial
 from kingdon.polynomial import RationalPolynomial
 if TYPE_CHECKING:
     from typing import Self
@@ -877,6 +878,13 @@ class MultiVector(metaclass=MultiVectorType):
         if isinstance(square, Number) and square == 0:
             # Adding the blade rather than the number 1 lets the algebra find the type of the result, e.g. a Translation.
             return self + self.algebra.blades.e
+
+        # Our own symbols, or the hyper-dual numbers of a derivative, which multiply each coefficient as a scalar.
+        if isinstance(square, (RationalPolynomial, MultiVector)):
+            # shortcut: assumes a rotation and divides by zero at angle zero, as the sympy branch; upgrade to functions of the square for boosts and zero angles.
+            length = polynomial.sqrt(-square)
+            s = polynomial.sin(length) / length
+            return self.map(lambda v: v * s) + self.algebra.scalar([polynomial.cos(length)])
 
         if self.issymbolic:
             # sin(x)/x rather than sinc, which sympy can not simplify away when taking the logarithm of the result.
