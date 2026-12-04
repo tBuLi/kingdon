@@ -141,6 +141,70 @@ assert ((a * d) * identity)(x) == 3 * a
 assert ((d * a) * identity)(x) == -a
 ```
 
+### Multivector operations on a differential operator (design contract)
+
+In a binary operation with a multivector, a differential operator participates
+in the multivector algebra, with operand order preserved. In a product with
+a geometric function, the differential operator acts on the function, using
+the chosen product and side. Grade projection selects part of the operator
+and leaves it available to act on a field. For independent vector arguments,
+one consequence is
+
+```python
+assert ((dx * dy).grade(2) * F)(x, y) == ((dx ^ dy) * F)(x, y)
+```
+
+The operator's symbolic multivector determines its algebraic action and may
+contain any combination of grades. Its commuting scalar symbols identify
+coordinate partials. The same
+coordinate of the same open argument uses the same symbol throughout an
+expression. Each bilinear multivector product acts on a field term by term:
+take the indicated partial of the field and combine it with the multivector
+coefficient using that product, in operand order. For example, in a Euclidean
+plane, `d.cp(F)` at `x` equals `e1.cp(F1) + e2.cp(F2)`, where `F1` and
+`F2` are the directional derivatives along `e1` and `e2`.
+
+A field is constant with respect to an absent independent argument. Each
+term that differentiates that argument therefore contributes zero.
+Supplying a value for the absent argument leaves the field's open arguments
+intact. For unary `f`, `alg.derivative(None, y0) * f` is a unary zero field,
+and `((dx + dy) * f)(x)` equals `(dx * f)(x)`.
+
+The derivative operator selects the coordinates to differentiate. For
+example, let `d = alg.derivative(Vector)` in Euclidean 3-space and let `f`
+be the identity specialized to a vector type spanning only `e1` and `e2`.
+At a point `x` of that type, `(d * f)(x)` is 2. The selected `e3` partial
+contributes zero because the specialized input has no `e3` coordinate.
+The full 3D identity has derivative 3 even at a point whose `e3` component
+happens to be zero.
+
+In a sum such as `a + d`, the multivector `a` contributes a term of
+differential order zero. Thus `((a + d) * F)(x)` equals
+`a * F(x) + (d * F)(x)`. A multivector operation on an operator must
+give a finite-order differential operator. For example, `d / a` is
+defined for an invertible constant multivector `a`, whereas an inverse
+of the vector derivative generally requires integration.
+
+### Rotation of a differential operator (design contract)
+
+For a constant unit rotor `R`, `R >> d` rotates each reciprocal vector in
+`d` and keeps its coordinate partial fixed. In a Euclidean plane, choose
+a quarter-turn such that `R >> e1 == e2` and the scalar field
+`F(x) = e1 | x`. The two gradient checks for the proposed operation are
+
+```python
+assert (d * F)(x) == e1
+assert ((R >> d) * F)(x) == e2
+```
+
+For every differentiable field `F` and direction `a` in the plane,
+simultaneously rotating the direction and the operator preserves the
+directional derivative:
+
+```python
+assert (((R >> a) | (R >> d)) * F)(x) == ((R >> (a | d)) * F)(x) == F.differential(x)(a)
+```
+
 ## The shape bivector and the covariant derivative
 
 For a unit tangent blade field $I(x)$, the shape bivector $S_a=I^{-1}(a\cdot\partial)I$ measures how the blade turns along $a$. On the unit sphere, choose $I(x)=x e_{123}$. Both the direction and the point can stay open:

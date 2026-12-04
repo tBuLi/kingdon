@@ -273,3 +273,151 @@ def test_directional_operator_on_square(vectors):
     result = ((a | d) * square)(x)
     assert same(result, square.differential(x)(a))
     assert same(result, a * x + x * a)
+
+
+def test_operator_grades():
+    dx, dy = alg.derivative(Vector), alg.derivative(None, Vector)
+    a = alg.blades.e1
+    assert dx.grades == (1,)
+    assert (a | dx).grades == (0,)
+    assert (dx * dx).grades == (0,)
+    assert (dx ^ dx).grades == ()
+    assert (dx * dy).grades == (0, 2)
+    assert ((dy ^ dx) / 2).grades == (2,)
+    assert (a + dx).grades == (1,)
+
+
+def test_specialized_field_grades_and_arity():
+    e1 = alg.blades.e1
+    f = product(Vector, Vector)
+    assert same(f(e1, e1), alg.scalar([1]))
+    assert f.grades == (0, 2)
+    d = alg.derivative(Vector)
+    field = identity(Vector)
+    assert (field * field).arity == 2
+    assert (d * field).arity == 1
+    assert ((e1 | d) * field).grades == (1,)
+    assert identity.grades == tuple(range(alg.d + 1))
+
+
+def test_operator_grade_projection():
+    dx, dy = alg.derivative(Vector), alg.derivative(None, Vector)
+    x, y = alg.vector(name='x'), alg.vector(name='y')
+    projected = ((dx * dy).grade(2) * area)(x, y)
+    assert same(projected, ((dx ^ dy) * area)(x, y))
+    assert same(projected, alg.scalar([-6]))
+
+
+def test_rotation_of_vector_derivative(vga2d):
+    e1, e2 = vga2d.frame
+    e12 = e1 ^ e2
+    R = (1 - e12) / np.sqrt(2)
+    d = vga2d.derivative(Vector)
+    x, a = vga2d.vector(name='x'), vga2d.vector(name='a')
+
+    @vga2d.geometric_function
+    def coordinate(x):
+        return e1 | x
+
+    @vga2d.geometric_function
+    def position(x):
+        return x
+
+    assert same(R >> e1, e2)
+    assert same((d * coordinate)(x), e1)
+    assert same(((R >> d) * coordinate)(x), e2)
+    assert same(((R >> d) * position)(x), -2 * e12)
+    assert same(((R >> d) * (R >> position))(x), vga2d.scalar([2]))
+    for field in (coordinate, position):
+        rotated = (((R >> a) | (R >> d)) * field)(x)
+        invariant = ((R >> (a | d)) * field)(x)
+        assert same(rotated, invariant)
+        assert same(invariant, field.differential(x)(a))
+
+    @vga2d.geometric_function
+    def quadratic(x):
+        return x * x
+
+    assert same(((d ^ (R >> d)) * quadratic)(x), 4 * e12)
+
+
+@pytest.mark.parametrize('name', ['gp', 'ip', 'op', 'cp', 'acp', 'lc', 'rc', 'sp', 'rp'])
+def test_bilinear_derivative_on_either_side(name):
+    e1, e2, e3 = alg.frame
+    x = alg.vector(name='x')
+    image = 1 + e1 + e2 + (e2 ^ e3) + alg.pss
+
+    @alg.geometric_function
+    def field(x):
+        return (x | x) * image
+
+    d = alg.derivative(Vector)
+    operation = getattr(alg, name)
+    assert same(operation(d, field)(x), operation(2 * x, image))
+    assert same(operation(field, d)(x), operation(image, 2 * x))
+
+
+def test_commutator_derivative():
+    e1, e2, _ = alg.frame
+    x = alg.vector(name='x')
+    d = alg.derivative(Vector)
+
+    @alg.geometric_function
+    def shear(x):
+        return (e1 | x) * e2
+
+    assert same(d.cp(shear)(x), e1 ^ e2)
+    assert same(shear.cp(d)(x), e2 ^ e1)
+
+
+def test_operator_sum_has_order_zero_term():
+    a, x = alg.vector(name='a'), alg.vector(name='x')
+    d = alg.derivative(Vector)
+    assert same(((a + d) * identity)(x), a * x + (d * identity)(x))
+    assert same((identity * (a + d))(x), x * a + (identity * d)(x))
+
+    @alg.geometric_function
+    def constant(x):
+        return a
+
+    assert same(((a + d) * constant)(x), a * a)
+
+
+def test_division_by_constant_multivector():
+    a, x = 2 * alg.blades.e1, alg.vector(name='x')
+    d = alg.derivative(Vector)
+    assert same(((d / a) * identity)(x), ((d * a.inv()) * identity)(x))
+    with pytest.raises(TypeError):
+        a / d
+
+
+def test_absent_independent_argument():
+    x, y = alg.vector(name='x'), alg.vector(name='y')
+    dx, dy = alg.derivative(Vector), alg.derivative(None, Vector)
+    zero = alg.scalar([0])
+    for derivative in (dy, dx * dy, dy ^ dy, alg.derivative(None, y)):
+        field = derivative * square
+        assert field.arity == 1
+        assert same(field(x), zero)
+    assert same(((dx + dy) * square)(x), (dx * square)(x))
+
+
+def test_derivative_of_plane_specialization():
+    class Vector2D(Vector):
+        layout = {'e1': ..., 'e2': ...}
+
+    algebra = Algebra(3, extra_types=[Vector2D])
+    e1, _, e3 = algebra.frame
+    x = algebra.vector2d(name='x')
+    d = algebra.derivative(Vector)
+
+    @algebra.geometric_function
+    def position(x):
+        return x
+
+    plane = position(Vector2D)
+    assert same((d * plane)(x), algebra.scalar([2]))
+    assert same(((e1 | d) * plane)(x), e1)
+    assert same(((e3 | d) * plane)(x), algebra.scalar([0]))
+    full_x = algebra.vector([x.e1, x.e2, 0])
+    assert same((d * position(Vector))(full_x), algebra.scalar([3]))

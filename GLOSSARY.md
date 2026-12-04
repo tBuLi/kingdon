@@ -93,6 +93,21 @@ The extension of an extensor from vectors to vectors to all grades, such that `f
 One run of the Python function that defines a geometric function, on symbolic multivectors of given input types and keys. The result is the output of the geometric function, with the output type and layout resolved. Evaluation, currying and kernel extraction share a pass when they use the same symbols, input types, keys and unrolled dimensions. Currying and kernel extraction use Kingdon's own symbols. For the kernel, this symbolic pass is for the whole layout of the declared types. A composition and an outermorphism are geometric functions with a new defining Python function. The symbolic pass of this new Python function runs the defining Python functions of the operands.
 _Avoid_: symbolic run
 
+**Output grades**:
+The grades present in the output layout of a **geometric function** for the full input layouts of its **specialization**, including fixed components.
+
+**Differential operator**:
+A linear operator on a **geometric function** whose multivector coefficients act by the chosen product on derivatives of the function.
+
+**Vector derivative**:
+The grade-one **differential operator** formed by weighting each coordinate partial derivative of a selected open vector argument by its reciprocal frame vector. An active rotation by a constant rotor rotates these vector coefficients while keeping the coordinate partials fixed. Restriction to a coordinate subspace retains the partials for its surviving coordinates.
+
+**Directional derivative operator**:
+The scalar **differential operator** obtained by contracting a direction with the **vector derivative**. Rotating both operands by the same constant rotor preserves this operator.
+
+**Grades of a differential operator**:
+The grades present in its multivector coefficients after terms for the same partial derivative are combined. Repeated differentiation with respect to the same coordinate of the same open argument uses the same commuting symbol. For example, the flat vector derivative has grade one and its square has grade zero.
+
 **Simplicial derivative**:
 The **differential operator** formed by wedging the vector derivatives of independent vector arguments in reverse argument order and dividing by the factorial of their number.
 
