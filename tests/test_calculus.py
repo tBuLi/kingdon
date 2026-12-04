@@ -387,8 +387,6 @@ def test_division_by_constant_multivector():
     a, x = 2 * alg.blades.e1, alg.vector(name='x')
     d = alg.derivative(Vector)
     assert same(((d / a) * identity)(x), ((d * a.inv()) * identity)(x))
-    with pytest.raises(TypeError):
-        a / d
 
 
 def test_absent_independent_argument():
