@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from kingdon import Algebra, EVector, Vector
+from kingdon import Algebra, Bireflection, Bivector, EVector, Scalar, Vector
 
 from .geom_funcs_helpers import same
 
@@ -419,3 +419,29 @@ def test_derivative_of_plane_specialization():
     assert same(((e3 | d) * plane)(x), algebra.scalar([0]))
     full_x = algebra.vector([x.e1, x.e2, 0])
     assert same((d * position(Vector))(full_x), algebra.scalar([3]))
+
+
+def test_torus_knot_velocity_is_directional_derivative():
+    """
+    In Look Ma, No Trigonometry the torus knot is K(t) = T(tp, tq). At
+    x = ta in parameter space, with a = p e1 + q e2, its velocity is the
+    directional derivative (a·∂)T.
+    """
+    class Parameters(Vector):
+        layout = {'e1': ..., 'e2': ...}
+
+    pga = Algebra(3, 0, 1, extra_types=[Parameters])
+    e01, e12, e13 = pga.blades.e01, pga.blades.e12, pga.blades.e13
+
+    def circle(u: float, axis: Bivector, radius: float) -> Bireflection:
+        return (np.pi * u * axis).exp() * (radius / 2 * e01).exp()
+
+    @pga.geometric_function(symbolic=True)
+    def torus(x: Parameters):
+        return circle(x.e1, e12, 1) * circle(x.e2, e13, 0.25)
+
+    p, q, t = 2, 3, 0.3
+    a = pga.parameters([p, q])
+    # A circle C(u) = exp(πu axis) T_r has derivative π axis C(u).
+    knot_velocity = p * np.pi * e12 * torus(t * a) + q * circle(t * p, e12, 1) * np.pi * e13 * circle(t * q, e13, 0.25)
+    assert same(((a | pga.derivative(Vector)) * torus)(t * a), knot_velocity)
