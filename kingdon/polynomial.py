@@ -1,5 +1,7 @@
 """ Polynomials and rational polynomials, which :code:`kingdon` uses in place of :mod:`sympy` for fast symbolic code generation. """
 import itertools
+import operator
+from functools import reduce
 import math
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -875,6 +877,24 @@ class RationalPolynomial:
 
     def __bool__(self):
         return self.numer.__bool__()
+
+    def apply_partials(self) -> "RationalPolynomial":
+        """Let each factor named '∂' + name differentiate its term by name.
+
+        For example, a*∂x*x**2 becomes 2*a*x. The denominator must not
+        contain such factors.
+        """
+        partials = {name for _, *factors in self.numer.args for name in factors if name.startswith('∂')}
+        terms = (reduce(RationalPolynomial.diff, (name[1:] for name in monomial), RationalPolynomial(c, self.denom))
+                 for monomial, c in self.numer.collect(partials).items())
+        return tree_sum(terms, RationalPolynomial([[0]]))
+
+    def subs(self, values: Mapping[str, "RationalPolynomial | int | float"]) -> "RationalPolynomial":
+        """Substitute values for the symbols they are keyed by."""
+        def substitute(polynomial):
+            return tree_sum((reduce(operator.mul, (values.get(name, RationalPolynomial.fromname(name)) for name in names), RationalPolynomial([[c]]))
+                             for c, *names in polynomial.args), RationalPolynomial([[0]]))
+        return substitute(self.numer) / substitute(self.denom)
 
 
 def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
