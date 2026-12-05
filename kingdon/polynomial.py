@@ -985,10 +985,9 @@ def extract_coefficients(
     names: dict[RationalPolynomial, str] = {}
 
     def name_for(coefficient: RationalPolynomial) -> Polynomial:
-        sign = -1 if coefficient.numer.args[0][0] < 0 else 1
-        key = -coefficient if sign < 0 else coefficient
-        name = names.setdefault(key, f'{prefix}{len(names)}')
-        return Polynomial([[sign, name]])
+        if coefficient not in names and -coefficient in names:
+            return Polynomial([[-1, names[-coefficient]]])
+        return Polynomial([[1, names.setdefault(coefficient, f'{prefix}{len(names)}')]])
 
     rewritten = []
     for expr in exprs:
