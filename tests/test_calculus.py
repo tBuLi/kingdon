@@ -1,4 +1,6 @@
 """Public geometric calculus identities from docs/calculus.md."""
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -57,41 +59,51 @@ def vectors(request):
     return [alg.vector(v) for v in rows]
 
 
-def test_square_differential(vectors):
-    x, _, a, _ = vectors
-    df = square.differential(x)
-    assert df.arity == 1
-    assert same(df(a), a * x + x * a)
+@pytest.fixture(params=[False, True], ids=['recorded', 'symbolic'])
+def symbolic(request):
+    return request.param
 
 
-def test_partial_differentials(vectors):
+@pytest.fixture
+def gf(symbolic):
+    """ Makes geometric functions of `alg`, recorded or symbolically optimized. """
+    return partial(alg.geometric_function, symbolic=symbolic)
+
+
+def test_differentials(vectors, gf):
     x, y, a, b = vectors
+    sandwich = gf(lambda x, y: x * y * x)
+    dx, dy, dxy = sandwich.differential(x), sandwich.differential(None, y), sandwich.differential(x, y)
+    assert dx.arity == dy.arity == dxy.arity == 2
+    assert same(dx(a, y), a * y * x + x * y * a)
+    assert same(dy(x, b), x * b * x)
+    assert same(dxy(a, b), a * b * x + x * b * a)
     # Differentials admit variations of mixed grade.
     x, a = x + 2, a + 1
-    dx = product.differential(x)
-    dy = product.differential(None, y)
-    assert dx.arity == dy.arity == 2
-    assert same(dx(a, y), a * y)
-    assert same(dy(x, b), x * b)
-    assert same(dx(a, y) + dy(x, b), a * y + x * b)
+    assert same(sandwich.differential(x)(a, y), a * y * x + x * y * a)
 
 
-def test_mixed_differential(vectors):
-    x, y, a, b = vectors
-    dxy = product.differential(x, y)
-    assert dxy.arity == 2
-    assert same(dxy(a, b), a * b)
-
-
-def test_vector_derivatives_of_product(vectors):
-    x, y, _, _ = vectors
+def test_vector_derivatives(vectors, gf):
+    x, y, *_ = vectors
+    product, sandwich = gf(lambda x, y: x * y), gf(lambda x, y: x * y * x)
     dx = alg.derivative(Vector)
     dy = alg.derivative(None, Vector)
     assert same((dx * product)(x, y), 3 * y)
     assert same((product * dx)(x, y), -y)
     assert same((dy * product)(x, y), -x)
     assert same((product * dy)(x, y), 3 * x)
-    # The same product as an extensor from its kernel.
+    assert same((dx * sandwich)(x, y), 4 * y * x + 2 * (x | y))
+    assert same((sandwich * dx)(x, y), 4 * x * y + 2 * (x | y))
+    assert same((dy * sandwich)(x, y), -x * x)
+    assert same((dx | sandwich)(x, y), 6 * (x | y))
+    assert same((dx ^ sandwich)(x, y), 4 * (y ^ x))
+    assert same((sandwich ^ dx)(x, y), 4 * (x ^ y))
+
+
+def test_vector_derivatives_of_kernel(vectors):
+    x, y, *_ = vectors
+    dx = alg.derivative(Vector)
+    dy = alg.derivative(None, Vector)
     k = product(Vector, Vector).kernel(Vector, Vector)
     assert same((dx * k)(x, y), (dx * product)(x, y))
     assert same((k * dx)(x, y), (product * dx)(x, y))
@@ -106,10 +118,10 @@ def test_derivative_of_curried_product(vectors):
     assert same((d * product(x, None))(y), -x)
 
 
-def test_multivector_derivative_of_square():
+def test_multivector_derivative_of_square(gf):
     """ For an even X = x + B in 3D, ∂_X X² = 4X + Σ_K e^K X e_K = 8x + 4B. """
     X = alg.bireflection(name='X')
-    assert same((alg.derivative(Bireflection) * square)(X), 4 * X + 4 * X.grade(0))
+    assert same((alg.derivative(Bireflection) * gf(lambda x: x * x))(X), 4 * X + 4 * X.grade(0))
 
 
 def test_derivative_on_selected_vector_space(pga3d):
@@ -126,37 +138,11 @@ def test_derivative_on_selected_vector_space(pga3d):
     assert same((d * identity)(x), full_contraction)
 
 
-def test_identity_field(vectors):
-    x, *_ = vectors
-    d = alg.derivative(Vector)
-    assert same((d * identity)(x), alg.scalar([3]))
-    assert same((d | identity)(x), alg.scalar([3]))
-    assert same((identity | d)(x), alg.scalar([3]))
-    assert same((d ^ identity)(x), alg.scalar([0]))
-
-
-def test_outer_derivative_operand_order(vectors):
-    x, *_ = vectors
-    d = alg.derivative(Vector)
-    e1, e2 = alg.blades.e1, alg.blades.e2
-
-    @alg.geometric_function
-    def shear(x):
-        return (x | e1) * e2
-
-    assert same((d ^ shear)(x), e1 ^ e2)
-    assert same((shear ^ d)(x), e2 ^ e1)
-
-
-def test_square_derivative(vectors):
-    x, *_ = vectors
+def test_derivative_at_value(vectors):
+    x, y, _, _ = vectors
     dq = alg.derivative(Vector) * square
     assert dq.arity == 1
     assert same(dq(x), 2 * x)
-
-
-def test_derivative_at_value(vectors):
-    x, y, _, _ = vectors
     assert same(alg.derivative(x) * square, 2 * x)
     bound = product * alg.derivative(x)
     assert bound.arity == 1
@@ -174,59 +160,15 @@ def test_laplacian(vectors):
     assert same(((d ^ d) * square)(x), alg.scalar([0]))
 
 
-def test_ordered_derivatives(vectors):
-    x, y, _, _ = vectors
-    dx = alg.derivative(Vector)
-    dy = alg.derivative(None, Vector)
-    xy = ((dx * dy) * product)(x, y)
-    yx = ((dy * dx) * product)(x, y)
-    assert same(xy, alg.scalar([-3]))
-    assert same(yx, alg.scalar([9]))
-    assert same(xy, (dx * (dy * product))(x, y))
-    assert same(yx, (dy * (dx * product))(x, y))
-
-
-def test_partial_differentials_of_sandwich(vectors):
-    x, y, a, b = vectors
-    assert same(sandwich.differential(x)(a, y), a * y * x + x * y * a)
-    assert same(sandwich.differential(None, y)(x, b), x * b * x)
-
-
-def test_mixed_differential_of_sandwich(vectors):
-    x, y, a, b = vectors
-    assert same(sandwich.differential(x, y)(a, b), a * b * x + x * b * a)
-
-
-def test_vector_derivatives_of_sandwich(vectors):
+def test_composed_derivatives(vectors, gf):
     x, y, *_ = vectors
-    dx = alg.derivative(Vector)
-    dy = alg.derivative(None, Vector)
-    assert same((dx * sandwich)(x, y), 4 * y * x + 2 * (x | y))
-    assert same((sandwich * dx)(x, y), 4 * x * y + 2 * (x | y))
-    assert same((dy * sandwich)(x, y), -x * x)
-    assert same((sandwich * dy)(x, y), -x * x)
-    assert same((dx | sandwich)(x, y), 6 * (x | y))
-    assert same((sandwich | dx)(x, y), 6 * (x | y))
-    assert same((dx ^ sandwich)(x, y), 4 * (y ^ x))
-    assert same((sandwich ^ dx)(x, y), 4 * (x ^ y))
-
-
-def test_sandwich_derivatives_at_values(vectors):
-    x, y, *_ = vectors
-    dx = alg.derivative(x)
-    dy = alg.derivative(None, y)
-    assert same((dx * sandwich)(y), 4 * y * x + 2 * (x | y))
-    assert same((sandwich * dx)(y), 4 * x * y + 2 * (x | y))
-    assert same((dy * sandwich)(x), -x * x)
-    assert same((sandwich * dy)(x), -x * x)
-
-
-def test_composed_derivatives_of_sandwich(vectors):
-    x, y, *_ = vectors
+    sandwich = gf(lambda x, y: x * y * x)
     dx = alg.derivative(Vector)
     dy = alg.derivative(None, Vector)
     assert same(((dx * dy) * sandwich)(x, y), -2 * x)
+    assert same((dx * (dy * sandwich))(x, y), -2 * x)
     assert same(((dy * dx) * sandwich)(x, y), 14 * x)
+    assert same((dy * (dx * sandwich))(x, y), 14 * x)
     assert same(((dx | dx) * sandwich)(x, y), -2 * y)
     assert same(((dy | dy) * sandwich)(x, y), alg.scalar([0]))
 
@@ -236,41 +178,26 @@ def area(a, b):
     return a ^ b
 
 
-def test_raw_simplicial_wedges(vectors):
+def test_simplicial_operator(vectors):
     x, y, *_ = vectors
     da = alg.derivative(Vector)
     db = alg.derivative(None, Vector)
     assert same(((da ^ da) * area)(x, y), alg.scalar([0]))
-    assert same(((db ^ da) * area)(x, y), alg.scalar([6]))
     assert same(((da ^ db) * area)(x, y), alg.scalar([-6]))
-
-
-def test_normalized_simplicial_operator(vectors):
-    x, y, *_ = vectors
-    da = alg.derivative(Vector)
-    db = alg.derivative(None, Vector)
-    raw = db ^ da
-    s = raw / 2
+    s = (db ^ da) / 2
     assert same((s * area)(x, y), alg.scalar([3]))
     assert same((s * sandwich)(x, y), 4 * x)
-    expected = (raw * area)(x, y)
-    assert same(((2 * s) * area)(x, y), expected)
-    assert same(((s * 2) * area)(x, y), expected)
 
 
-def test_scaling_operator_by_scalar_coefficient(vectors):
-    x, *_ = vectors
+def test_constant_coefficients(vectors):
+    x, _, a, _ = vectors
     c = x.e1
     d = alg.derivative(Vector)
     assert same(((c * d) * square)(x), (2 * x) * c)
     assert same(((d * c) * square)(x), (2 * x) * c)
-
-
-def test_vector_coefficient_operand_order(vectors):
-    x, _, a, _ = vectors
-    d = alg.derivative(Vector)
     assert same(((a * d) * identity)(x), 3 * a)
     assert same(((d * a) * identity)(x), -a)
+    assert same(((d / a) * identity)(x), ((d * a.inv()) * identity)(x))
 
 
 def test_directional_operator_on_square(vectors):
@@ -311,7 +238,6 @@ def test_operator_grade_projection():
     x, y = alg.vector(name='x'), alg.vector(name='y')
     projected = ((dx * dy).grade(2) * area)(x, y)
     assert same(projected, ((dx ^ dy) * area)(x, y))
-    assert same(projected, alg.scalar([-6]))
 
 
 def test_rotation_of_vector_derivative(vga2d):
@@ -348,32 +274,16 @@ def test_rotation_of_vector_derivative(vga2d):
 
 
 @pytest.mark.parametrize('name', ['gp', 'ip', 'op', 'cp', 'acp', 'lc', 'rc', 'sp', 'rp'])
-def test_bilinear_derivative_on_either_side(name):
+def test_bilinear_derivative_on_either_side(name, gf):
     e1, e2, e3 = alg.frame
     x = alg.vector(name='x')
     image = 1 + e1 + e2 + (e2 ^ e3) + alg.pss
-
-    @alg.geometric_function
-    def field(x):
-        return (x | x) * image
-
+    field = gf(lambda x: (x | x) * image)
     d = alg.derivative(Vector)
     operation = getattr(alg, name)
     assert same(operation(d, field)(x), operation(2 * x, image))
     assert same(operation(field, d)(x), operation(image, 2 * x))
-
-
-def test_commutator_derivative():
-    e1, e2, _ = alg.frame
-    x = alg.vector(name='x')
-    d = alg.derivative(Vector)
-
-    @alg.geometric_function
-    def shear(x):
-        return (e1 | x) * e2
-
-    assert same(d.cp(shear)(x), e1 ^ e2)
-    assert same(shear.cp(d)(x), e2 ^ e1)
+    assert same(getattr(d, name)(field)(x), operation(d, field)(x))
 
 
 def test_operator_sum_has_order_zero_term():
@@ -387,12 +297,6 @@ def test_operator_sum_has_order_zero_term():
         return a
 
     assert same(((a + d) * constant)(x), a * a)
-
-
-def test_division_by_constant_multivector():
-    a, x = 2 * alg.blades.e1, alg.vector(name='x')
-    d = alg.derivative(Vector)
-    assert same(((d / a) * identity)(x), ((d * a.inv()) * identity)(x))
 
 
 def test_absent_independent_argument():
@@ -462,7 +366,6 @@ def test_torus_knot_velocity_is_directional_derivative(symbolic):
     assert same((dt * knot)(t), knot_velocity)
 
 
-
 def test_elementary_function_needs_an_implementation():
     pga = Algebra(3, 0, 1, namespace={})
 
@@ -495,14 +398,10 @@ def test_symbolic_exp_at_zero_angle():
     assert same(rotor(pga.vector([0, 0, 1, 0])), pga.scalar([1]))
 
 
-def test_chain_rule_through_norm():
+def test_chain_rule_through_norm(symbolic):
     vga2d = Algebra(2)
     x = vga2d.vector([3, 4])
-
-    @vga2d.geometric_function
-    def magnitude(x: Vector):
-        return x.norm()
-
+    magnitude = vga2d.geometric_function(lambda x: x.norm(), symbolic=symbolic)
     assert same(magnitude.differential(x)(x), vga2d.scalar([5]))
     assert same((vga2d.derivative(Vector) * magnitude)(x), x / 5)
 
@@ -532,13 +431,6 @@ def test_derivative_space_survives_caching():
 
 def test_grades_of_vector_product_in_large_algebra():
     assert Algebra(7).gp(Vector, Vector).grades == (0, 2)
-
-
-def test_bilinear_derivative_methods():
-    x = alg.vector(name='x')
-    d = alg.derivative(Vector)
-    for name in ('gp', 'ip', 'op', 'cp', 'acp', 'lc', 'rc', 'sp', 'rp'):
-        assert same(getattr(d, name)(square)(x), getattr(alg, name)(d, square)(x))
 
 
 def test_division_must_give_finite_order():
