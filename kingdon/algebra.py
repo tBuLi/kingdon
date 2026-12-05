@@ -10,7 +10,6 @@ from collections.abc import Mapping, Callable
 from types import new_class
 import warnings
 
-import numpy as np
 import sympy
 
 from kingdon.codegen import (
@@ -21,6 +20,7 @@ import kingdon.operators as ops
 from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.taperecorder import TapeRecorder
 from kingdon.polynomial import RationalPolynomial, elementary_function
+from kingdon.elementary_function import NAMESPACE
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
     MultiVector, MultiVectorType,
@@ -194,12 +194,15 @@ class Algebra:
             self.full_layout = graded
 
         if self.namespace is None:
-            self.namespace = {'cos': np.cos, 'sin': np.sin, 'sinc': lambda x: np.sinc(x / np.pi), 'sqrt': np.sqrt}
+            self.namespace = dict(NAMESPACE)
         e = self.elementary = ElementaryFunctions()
         e('cos', lambda x: -e.sin(x))
         e('sin', lambda x: e.cos(x))
         e('sqrt', lambda x: 1 / (2 * e.sqrt(x)))
         e('sinc', lambda x: (e.cos(x) - e.sinc(x)) / x)  # Unnormalized, sin(x) / x, unlike numpy.sinc.
+        # Up to stumpff5, which second derivatives of exp need.
+        for k in range(6):
+            e(f'stumpff{k}', lambda z, k=k: (k * getattr(e, f'stumpff{k + 2}')(z) - getattr(e, f'stumpff{k + 1}')(z)) / 2)
         if self.lambdifier is None:
             self.lambdifier = partial(lambdify, namespace=self.namespace)
 
