@@ -427,7 +427,8 @@ def test_derivative_of_plane_specialization():
     assert same((d * position(Vector))(full_x), algebra.scalar([3]))
 
 
-def test_torus_knot_velocity_is_directional_derivative():
+@pytest.mark.parametrize('symbolic', [True, False], ids=['symbolic', 'recorded'])
+def test_torus_knot_velocity_is_directional_derivative(symbolic):
     """
     In Look Ma, No Trigonometry the torus knot is K(t) = T(tp, tq). At
     x = ta in parameter space, with a = p e1 + q e2, its velocity is the
@@ -453,7 +454,7 @@ def test_torus_knot_velocity_is_directional_derivative():
     knot_velocity = p * np.pi * e12 * torus(t * a) + q * circle(t * p, e12, 1) * np.pi * e13 * circle(t * q, e13, 0.25)
     assert same(((a | grad) * torus)(t * a), knot_velocity)
 
-    @pga.geometric_function
+    @pga.geometric_function(symbolic=symbolic)
     def knot(t: Scalar):
         return torus(t * a)
 
@@ -471,6 +472,17 @@ def test_elementary_function_needs_an_implementation():
 
     with pytest.raises(NameError, match='cos'):
         rotor(pga.vector([0, 1, 0, 0]))
+
+
+def test_registered_elementary_function_differentiates():
+    alg = Algebra(1, namespace={'tanh': np.tanh})
+    alg.elementary('tanh', lambda x: 1 - alg.elementary.tanh(x) ** 2)
+
+    @alg.geometric_function(symbolic=True)
+    def f(x: Scalar):
+        return alg.scalar([alg.elementary.tanh(x.e)])
+
+    assert same((alg.derivative(Scalar) * f)(0.5), alg.scalar([1 - np.tanh(0.5) ** 2]))
 
 
 def test_symbolic_exp_at_zero_angle():

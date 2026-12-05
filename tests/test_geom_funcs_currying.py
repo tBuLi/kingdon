@@ -153,9 +153,9 @@ def test_currying_a_new_value_with_the_same_keys_compiles_nothing(alg, x, y, z):
     f(x)(y, z)
     assert f(x, Vector, Bivector).kernel is not None
     assert len(calls) == 1
-    names, compiled = set(alg.namespace), len(calls)
+    names, compiled = set(alg._numeric_internals), len(calls)
     f(sample(alg.vector))(y, z)
-    assert set(alg.namespace) == names
+    assert set(alg._numeric_internals) == names
     assert len(calls) == compiled
 
 

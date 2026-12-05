@@ -925,8 +925,9 @@ class ElementaryFunction(str):
                    for polynomial in (self.arg.numer, self.arg.denom) for _, *factors in polynomial.args for f in factors)
 
 
-def elementary_function(name: str, derivative: Callable) -> Callable:
-    """Make an elementary function from its name and its derivative.
+def elementary_function(name: str, derivative: Callable | None = None) -> Callable:
+    """Make an elementary function from its name and its optional
+    derivative.
 
     The derivative is written in terms of other elementary functions,
     as in cos = elementary_function('cos', lambda x: -sin(x)). On a
@@ -935,6 +936,10 @@ def elementary_function(name: str, derivative: Callable) -> Callable:
     in the algebra's namespace. On a hyper-dual number it
     differentiates automatically, to any order.
     """
+    def missing(x):
+        raise TypeError(f'The elementary function {name} has no derivative; register one with alg.elementary({name!r}, derivative).')
+    derivative = derivative or missing
+
     def function(x):
         if not hasattr(x, 'algebra'):
             arg = x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x))
@@ -951,12 +956,6 @@ def elementary_function(name: str, derivative: Callable) -> Callable:
         return variation + function(p)
     function.__name__ = function.__qualname__ = name
     return function
-
-
-cos = elementary_function('cos', lambda x: -sin(x))
-sin = elementary_function('sin', lambda x: cos(x))
-sqrt = elementary_function('sqrt', lambda x: 1 / (2 * sqrt(x)))
-sinc = elementary_function('sinc', lambda x: (cos(x) - sinc(x)) / x)  # Unnormalized, sin(x) / x, unlike numpy.sinc.
 
 
 def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
