@@ -302,7 +302,7 @@ def open_output_index(output, curried):
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
     """ Non-symbolic compile. """
     algebra = tapes[0].algebra
-    namespace = algebra.numspace
+    namespace = algebra.namespace
 
     res = codegen(*tapes)
     if isinstance(res, MultiVector):
@@ -543,7 +543,7 @@ def lambdify(
     :param output_mv_idx: Index of the multivector that stores the result returned by the codegen function.
         If :code:`None`, the generated function will return the values of the multivector.
     :param namespace: The namespace the generated code runs in, which supplies the implementations of elementary
-        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`numspace`.
+        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`namespace`.
     :return: Function that represents that can be used to calculate the values of exprs.
     """
     cses, _exprs = [], exprs
@@ -552,7 +552,7 @@ def lambdify(
     flattened_exprs = flatten(exprs)
     missing = _elementary_function_names(flattened_exprs) - (namespace or {}).keys()
     if missing:
-        raise NameError(f"The generated code calls {', '.join(sorted(missing))}; give the algebra an implementation, e.g. Algebra(..., numspace={{'cos': numpy.cos}}).")
+        raise NameError(f"The generated code calls {', '.join(sorted(missing))}; give the algebra an implementation, e.g. Algebra(..., namespace={{'cos': numpy.cos}}).")
     if exprs and all(isinstance(e, RationalPolynomial) for e in flattened_exprs):
         if cse:
             non_unit = [e for e in flattened_exprs if e.denom != 1]

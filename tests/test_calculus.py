@@ -430,7 +430,7 @@ def test_torus_knot_velocity_is_directional_derivative():
     class Parameters(Vector):
         layout = {'e1': ..., 'e2': ...}
 
-    pga = Algebra(3, 0, 1, extra_types=[Parameters], numspace={'cos': np.cos, 'sin': np.sin, 'sqrt': np.sqrt})
+    pga = Algebra(3, 0, 1, extra_types=[Parameters])
     e1, e2, e01, e12, e13 = pga.blades.e1, pga.blades.e2, pga.blades.e01, pga.blades.e12, pga.blades.e13
 
     def circle(u: float, axis: Bivector, radius: float) -> Bireflection:
@@ -449,7 +449,7 @@ def test_torus_knot_velocity_is_directional_derivative():
 
 
 def test_elementary_function_needs_an_implementation():
-    pga = Algebra(3, 0, 1)
+    pga = Algebra(3, 0, 1, namespace={})
 
     @pga.geometric_function(symbolic=True)
     def rotor(x: Vector):
@@ -457,6 +457,16 @@ def test_elementary_function_needs_an_implementation():
 
     with pytest.raises(NameError, match='cos'):
         rotor(pga.vector([0, 1, 0, 0]))
+
+
+def test_symbolic_exp_at_zero_angle():
+    pga = Algebra(3, 0, 1)
+
+    @pga.geometric_function(symbolic=True)
+    def rotor(x: Vector):
+        return ((x | pga.blades.e1) * pga.blades.e12).exp()
+
+    assert same(rotor(pga.vector([0, 0, 1, 0])), pga.scalar([1]))
 
 
 def test_chain_rule_through_norm():

@@ -744,6 +744,8 @@ class RationalPolynomial:
         return hash((self.numer, self.denom))
 
     def __add__(self, other):
+        if hasattr(other, 'algebra'):
+            return NotImplemented
         if not isinstance(other, self.__class__):
             other = self.__class__(other)
 
@@ -767,7 +769,7 @@ class RationalPolynomial:
         return self.__add__(other)
 
     def __mul__(self, other):
-        # A multivector coefficient, such as a hyper-dual number in a nested derivative, multiplies as a multivector.
+        # A multivector coefficient, such as a hyper-dual number in a nested derivative, calculates as a multivector.
         if hasattr(other, 'algebra'):
             return NotImplemented
         if not isinstance(other, self.__class__):
@@ -808,6 +810,8 @@ class RationalPolynomial:
         return self.__class__(self.denom, self.numer)
 
     def __truediv__(self, other):
+        if hasattr(other, 'algebra'):
+            return NotImplemented
         if isinstance(other, self.__class__):
             return self * other.inv()
         return self.__class__(self.numer / other, self.denom)
@@ -928,7 +932,7 @@ def elementary_function(name: str, derivative: Callable) -> Callable:
     as in cos = elementary_function('cos', lambda x: -sin(x)). On a
     rational polynomial the function gives an
     :class:`ElementaryFunction`, which generated code looks up by name
-    in the algebra's numspace. On a hyper-dual number it
+    in the algebra's namespace. On a hyper-dual number it
     differentiates automatically, to any order.
     """
     def function(x):
@@ -952,6 +956,7 @@ def elementary_function(name: str, derivative: Callable) -> Callable:
 cos = elementary_function('cos', lambda x: -sin(x))
 sin = elementary_function('sin', lambda x: cos(x))
 sqrt = elementary_function('sqrt', lambda x: 1 / (2 * sqrt(x)))
+sinc = elementary_function('sinc', lambda x: (cos(x) - sinc(x)) / x)  # Unnormalized, sin(x) / x, unlike numpy.sinc.
 
 
 def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],

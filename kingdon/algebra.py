@@ -10,6 +10,7 @@ from collections.abc import Mapping, Callable
 from types import new_class
 import warnings
 
+import numpy as np
 import sympy
 
 from kingdon.codegen import (
@@ -73,8 +74,9 @@ class Algebra:
         :class:`~kingdon.polynomial.RationalPolynomial` class.
     :param lambdifier: The function that turns the symbolic expressions of an operation into a python function.
         Defaults to :func:`~kingdon.codegen.lambdify`; provide your own to take over code generation entirely.
-    :param numspace: The namespace the generated code runs in. It supplies the implementations of the elementary
-        functions that symbolic code calls, e.g. :code:`numspace={'cos': numpy.cos, 'sin': numpy.sin, 'sqrt': numpy.sqrt}`.
+    :param namespace: The namespace the generated code runs in. It supplies the implementations of the elementary
+        functions that symbolic code calls, such as :code:`cos`, :code:`sin`, :code:`sinc` and :code:`sqrt`.
+        Defaults to their :mod:`numpy` implementations; provide your own for other coefficient types.
     :param simp_func: This function is applied as a filter function to every multivector coefficient.
     :param pretty_blade: character to use for basis blades when pretty printing to string. Default is 𝐞.
     :param large: if true this is considered a large algebra. This means various cashing options are removed to save
@@ -126,7 +128,7 @@ class Algebra:
     outercos: GeometricFunction = operation_field(metadata={'codegen': ops.outercos})
     outertan: GeometricFunction = operation_field(metadata={'codegen': ops.outertan})
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
-    numspace: dict = field(default_factory=dict, repr=False, compare=False)  # Namespace for numerical functions
+    namespace: dict = field(default=None, repr=False, compare=False)  # The namespace of generated code, see __post_init__.
     _evaluation_extensors: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation extensors, one per output and input types, see :meth:`_evaluation_extensor`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
@@ -169,8 +171,10 @@ class Algebra:
             warnings.warn("The graded argument has been renamed to full_layout.", FutureWarning, stacklevel=2)
             self.full_layout = graded
 
+        if self.namespace is None:
+            self.namespace = {'cos': np.cos, 'sin': np.sin, 'sinc': lambda x: np.sinc(x / np.pi), 'sqrt': np.sqrt}
         if self.lambdifier is None:
-            self.lambdifier = partial(lambdify, namespace=self.numspace)
+            self.lambdifier = partial(lambdify, namespace=self.namespace)
 
         if self.signature is not None:
             counts = Counter(self.signature)

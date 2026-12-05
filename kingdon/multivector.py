@@ -881,9 +881,9 @@ class MultiVector(metaclass=MultiVectorType):
 
         # Our own symbols, or the hyper-dual numbers of a derivative, which multiply each coefficient as a scalar.
         if isinstance(square, (RationalPolynomial, MultiVector)):
-            # shortcut: assumes a rotation and divides by zero at angle zero, as the sympy branch; upgrade to functions of the square for boosts and zero angles.
+            # shortcut: assumes a rotation, and its derivative divides by zero at angle zero through the square root; upgrade to functions of the square for boosts and derivatives at zero angle.
             length = polynomial.sqrt(-square)
-            s = polynomial.sin(length) / length
+            s = polynomial.sinc(length)
             return self.map(lambda v: v * s) + self.algebra.scalar([polynomial.cos(length)])
 
         if self.issymbolic:
