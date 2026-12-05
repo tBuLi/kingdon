@@ -373,7 +373,7 @@ def test_elementary_function_needs_an_implementation():
     def rotor(x: Vector):
         return ((x | pga.blades.e1) * pga.blades.e12).exp()
 
-    with pytest.raises(NameError, match='cos'):
+    with pytest.raises(NameError, match='stumpff'):
         rotor(pga.vector([0, 1, 0, 0]))
 
 
@@ -396,6 +396,16 @@ def test_symbolic_exp_at_zero_angle():
         return ((x | pga.blades.e1) * pga.blades.e12).exp()
 
     assert same(rotor(pga.vector([0, 0, 1, 0])), pga.scalar([1]))
+
+
+def test_exp_differentiates_at_zero_angle():
+    pga = Algebra(3, 0, 1)
+
+    @pga.geometric_function(symbolic=True)
+    def rotor(x: Vector):
+        return ((x | pga.blades.e1) * pga.blades.e12).exp()
+
+    assert same(((pga.blades.e1 | pga.derivative(Vector)) * rotor)(pga.vector([0, 0, 1, 0])), pga.blades.e12)
 
 
 def test_chain_rule_through_norm(symbolic):
