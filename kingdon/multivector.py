@@ -250,7 +250,7 @@ class MultiVector(metaclass=MultiVectorType):
                 return keys
 
             if grades is None:
-                grades = tuple(range(algebra.d + 1))
+                grades = getattr(cls, 'layout_grades', None) or tuple(range(algebra.d + 1))
             keys = tuple(algebra.indices_for_grades(grades))
         else:
             if not all(isinstance(k, int) for k in keys):  # Not done in one loop because then we would always create a new keys tuple even if it is already all ints.

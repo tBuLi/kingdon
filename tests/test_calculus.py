@@ -106,6 +106,12 @@ def test_derivative_of_curried_product(vectors):
     assert same((d * product(x, None))(y), -x)
 
 
+def test_multivector_derivative_of_square():
+    """ For an even X = x + B in 3D, ∂_X X² = 4X + Σ_K e^K X e_K = 8x + 4B. """
+    X = alg.bireflection(name='X')
+    assert same((alg.derivative(Bireflection) * square)(X), 4 * X + 4 * X.grade(0))
+
+
 def test_derivative_on_selected_vector_space(pga3d):
     @pga3d.geometric_function
     def identity(v):
@@ -442,9 +448,17 @@ def test_torus_knot_velocity_is_directional_derivative():
 
     p, q, t = 2, 3, 0.3
     a = pga.parameters([p, q])
+    grad = pga.derivative(Vector)
     # A circle C(u) = exp(πu axis) T_r has derivative π axis C(u).
     knot_velocity = p * np.pi * e12 * torus(t * a) + q * circle(t * p, e12, 1) * np.pi * e13 * circle(t * q, e13, 0.25)
-    assert same(((a | pga.derivative(Vector)) * torus)(t * a), knot_velocity)
+    assert same(((a | grad) * torus)(t * a), knot_velocity)
+
+    @pga.geometric_function
+    def knot(t: Scalar):
+        return torus(t * a)
+
+    dt = pga.derivative(Scalar)
+    assert same((dt * knot)(t), knot_velocity)
 
 
 
