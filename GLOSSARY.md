@@ -10,7 +10,7 @@ A geometric algebra library that generates specialized code for operations on mu
 Supporting different coefficient types in multivectors, such as Python numbers, SymPy expressions and NumPy arrays, through the same multivector and geometric function APIs, including currying. This is achieved by making zero assumptions or assertions of what the input coefficients actually are: as long as its a type that supports basic arithmatic, it is a valid coefficient.
 
 **Elementary function**:
-A function such as a cosine, sine or square root, applied to a coefficient during a symbolic pass. It knows its own derivative, so geometric functions that use it can still be differentiated. The algebra supplies its numerical implementation.
+A function such as a cosine, sine or square root, applied to a coefficient during a symbolic pass. It may know its first derivative, written in terms of other elementary functions, so geometric functions that use it can still be differentiated. It knows nothing of how it is calculated: the algebra's namespace supplies a numerical implementation under the same name.
 _Avoid_: transcendental function
 
 ### Multivector types

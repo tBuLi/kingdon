@@ -20,7 +20,7 @@ from kingdon.codegen import (
 import kingdon.operators as ops
 from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.taperecorder import TapeRecorder
-from kingdon.polynomial import RationalPolynomial
+from kingdon.polynomial import RationalPolynomial, elementary_function
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
     MultiVector, MultiVectorType,
@@ -33,6 +33,23 @@ from kingdon.codegen import resolve_layout, CompiledExpression, lambdify
 operation_field = partial(field, default_factory=dict, init=False, repr=False, compare=False)
 
 KVECTORS = [Scalar, Vector, Bivector, Trivector, Quadvector, Pentavector, Hexavector, Heptavector, Octovector]
+
+
+class ElementaryFunctions(dict):
+    """The elementary functions of an algebra, by name, for use inside
+    geometric functions. Calling it registers one, as in
+    alg.elementary('cos', lambda x: -alg.elementary.sin(x)), and
+    attribute access looks one up, as in alg.elementary.cos.
+    """
+    def __call__(self, name: str, derivative: Callable | None = None) -> Callable:
+        self[name] = elementary_function(name, derivative)
+        return self[name]
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(f'No elementary function {name} is registered.') from None
 
 
 @dataclass
@@ -77,6 +94,7 @@ class Algebra:
     :param namespace: The namespace the generated code runs in. It supplies the implementations of the elementary
         functions that symbolic code calls, such as :code:`cos`, :code:`sin`, :code:`sinc` and :code:`sqrt`.
         Defaults to their :mod:`numpy` implementations; provide your own for other coefficient types.
+        Each implementation belongs to the elementary function of the same name in :code:`elementary`.
     :param simp_func: This function is applied as a filter function to every multivector coefficient.
     :param pretty_blade: character to use for basis blades when pretty printing to string. Default is 𝐞.
     :param large: if true this is considered a large algebra. This means various cashing options are removed to save
@@ -129,6 +147,10 @@ class Algebra:
     outertan: GeometricFunction = operation_field(metadata={'codegen': ops.outertan})
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
     namespace: dict = field(default=None, repr=False, compare=False)  # The namespace of generated code, see __post_init__.
+    elementary: ElementaryFunctions = field(init=False, repr=False, compare=False)  # The elementary functions for use inside geometric functions, see __post_init__.
+    # Names that generated code defines for other generated code, such as recorded geometric functions and captured constants, for numeric and for symbolic input.
+    _numeric_internals: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _symbolic_internals: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     _evaluation_extensors: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation extensors, one per output and input types, see :meth:`_evaluation_extensor`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
@@ -173,6 +195,11 @@ class Algebra:
 
         if self.namespace is None:
             self.namespace = {'cos': np.cos, 'sin': np.sin, 'sinc': lambda x: np.sinc(x / np.pi), 'sqrt': np.sqrt}
+        e = self.elementary = ElementaryFunctions()
+        e('cos', lambda x: -e.sin(x))
+        e('sin', lambda x: e.cos(x))
+        e('sqrt', lambda x: 1 / (2 * e.sqrt(x)))
+        e('sinc', lambda x: (e.cos(x) - e.sinc(x)) / x)  # Unnormalized, sin(x) / x, unlike numpy.sinc.
         if self.lambdifier is None:
             self.lambdifier = partial(lambdify, namespace=self.namespace)
 

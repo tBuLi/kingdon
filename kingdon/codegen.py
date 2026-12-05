@@ -15,7 +15,8 @@ import inspect
 import builtins
 import keyword
 import copy
-from functools import partial
+from functools import partial, update_wrapper
+from types import FunctionType
 
 from sympy.utilities.iterables import iterable, flatten
 from sympy.printing.lambdarepr import LambdaPrinter
@@ -241,7 +242,19 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
 def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
     """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
     func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic_pass.args, symbolic_pass.exprs, funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=symbolic_pass.output_mv_idx)
-    return CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+    return CompiledExpression(algebra, symbolic_pass.keys, _symbolic_twin(func, algebra), symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+
+
+def _symbolic_twin(func, algebra):
+    """
+    :code:`func` with the elementary functions of the algebra in place of
+    their numerical implementations, for symbolic input such as the
+    symbolic pass of another geometric function.
+    """
+    if not isinstance(func, FunctionType):
+        return func
+    namespace = {**func.__globals__, **algebra.elementary, **algebra._symbolic_internals}
+    return update_wrapper(FunctionType(func.__code__, namespace, func.__name__, func.__defaults__, func.__closure__), func)
 
 
 def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:
@@ -302,8 +315,6 @@ def open_output_index(output, curried):
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
     """ Non-symbolic compile. """
     algebra = tapes[0].algebra
-    namespace = algebra.namespace
-
     res = codegen(*tapes)
     if isinstance(res, MultiVector):
         res = TapeRecorder.from_constant(algebra, res)
@@ -311,9 +322,9 @@ def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) ->
     header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
-    func = _build_and_cache_func(header, body_lines, name, namespace=namespace, count_ops=False)
+    func = _build_and_cache_func(header, body_lines, name, namespace={**algebra.namespace, **algebra._numeric_internals}, count_ops=False)
     return CompiledExpression(
-        algebra, res.keys() if not isinstance(res, str) else (0,), func, res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
+        algebra, res.keys() if not isinstance(res, str) else (0,), _symbolic_twin(func, algebra), res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
     )
 
 
