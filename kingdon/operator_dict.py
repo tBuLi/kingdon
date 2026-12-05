@@ -863,7 +863,7 @@ def _record_on_tape(operator: OperatorDict, args) -> TapeRecorder:
     tapes = [arg if isinstance(arg, TapeRecorder) else TapeRecorder.from_constant(algebra, arg) for arg in args]
     code = _code_for(operator, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
     name = code.func.__name__
-    while algebra.numspace.setdefault(name, code.wrapped_func) is not code.wrapped_func:
+    while algebra.namespace.setdefault(name, code.wrapped_func) is not code.wrapped_func:
         name += '_'
     return TapeRecorder(algebra, f"{name}({', '.join(tape.expr for tape in tapes)})", code.keys_out, code.mvtype)
 
