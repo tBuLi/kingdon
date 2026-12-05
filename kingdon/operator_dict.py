@@ -641,8 +641,8 @@ class DifferentialOperator:
         """ :attr:`mv` for these values of the curried arguments of :attr:`function`. """
         algebra, curried, placeholders = self.algebra, iter(curried), []
         for p, mvtype in zip(self.positions, (a for a in self.function.arguments if isinstance(a, MultiVectorType))):
-            terms = (ops.dict_to_multivector({k: v * RationalPolynomial.fromname(self._partial(p, key)) for k, v in algebra.reciprocal_frame[key.bit_length() - 1].items()}, algebra)
-                     for key in mvtype.sanitize_keys_grades(algebra, grades=(1,), full_layout=False))
+            terms = (ops.dict_to_multivector({k: v * RationalPolynomial.fromname(self._partial(p, key)) for k, v in algebra.blades[algebra.bin2canon[key]].inv().items()}, algebra)
+                     for key in mvtype.sanitize_keys_grades(algebra, full_layout=False))
             placeholders.append(reduce(ops.add, terms, ops.dict_to_multivector({}, algebra)))
         return self.function.operator.codegen(*_with_curried(self.function, placeholders, lambda _: next(curried)))
 
@@ -657,7 +657,7 @@ class DifferentialOperator:
         each of its partials.
         """
         algebra = self.algebra
-        partials = {self._partial(p, key): (p, key) for p in self.positions for key in algebra.mvtype.sanitize_keys_grades(algebra, grades=(1,), full_layout=False)}
+        partials = {self._partial(p, key): (p, key) for p in self.positions for key in algebra.mvtype.sanitize_keys_grades(algebra, full_layout=False)}
         terms = {}
         for k, v in self._symbolic(curried).items():
             v = RationalPolynomial(v)
@@ -672,7 +672,7 @@ class DifferentialOperator:
             return applied if self.positions[0] >= f.arity else applied(*(None,) * self.positions[0], self.value)
         algebra, operator, count, function = f.algebra, f.operator, len(f.arguments), self.function
         # A field is constant in an absent argument and along a vector its declared type does not have.
-        free = {(p, key) for p, i in enumerate(f._open_positions) for key in f.arguments[i].sanitize_keys_grades(algebra, grades=(1,), full_layout=False)}
+        free = {(p, key) for p, i in enumerate(f._open_positions) for key in f.arguments[i].sanitize_keys_grades(algebra, full_layout=False)}
 
         def derivative(*mvs):
             """ Each coefficient of the operator times the mixed differential of the field along the vectors of its partials. """

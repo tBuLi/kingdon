@@ -352,25 +352,68 @@ class Algebra:
         return [v.inv() for v in self.frame]
 
     def derivative(self, *arguments) -> DifferentialOperator:
-        """Differentiate the selected open vector argument, optionally currying its value."""
+        """
+        The derivative with respect to one open argument of a geometric
+        function. Pass a multivector type in the position of that
+        argument, :code:`None` in the positions before it. The type sets
+        the derivative: :code:`Vector` gives the vector derivative,
+        :code:`Scalar` the ordinary derivative, and any other type the
+        multivector derivative :math:`\\sum_K e^K \\partial_K` over its
+        blades. Blades without an inverse, those of a degenerate metric,
+        have no reciprocal and are not differentiated along.
+
+        The result is a :class:`~kingdon.operator_dict.DifferentialOperator`,
+        which acts on a geometric function by a bilinear product::
+
+            >>> alg = Algebra(3)
+            >>> @alg.geometric_function
+            ... def square(x: Vector):
+            ...     return x * x
+            >>> x, a = alg.vector(name='x'), alg.vector(name='a')
+            >>> d = alg.derivative(Vector)
+            >>> print((d * square)(x))
+            (2*x1) 𝐞₁ + (2*x2) 𝐞₂ + (2*x3) 𝐞₃
+            >>> print(((a | d) * square)(x))  # directional derivative
+            (2*a1*x1 + 2*a2*x2 + 2*a3*x3)
+
+        A scalar derivative differentiates a curve::
+
+            >>> @alg.geometric_function
+            ... def curve(t: Scalar):
+            ...     return t * t * alg.blades.e1
+            >>> print((alg.derivative(Scalar) * curve)(3))
+            6 𝐞₁
+
+        To differentiate a later argument, select it by position::
+
+            >>> @alg.geometric_function
+            ... def product(x: Vector, y: Vector):
+            ...     return x * y
+            >>> print((alg.derivative(None, Vector) * product)(x, a))
+            (-x1) 𝐞₁ + (-x2) 𝐞₂ + (-x3) 𝐞₃
+
+        Passing a value instead of a type differentiates its type and
+        evaluates at that value::
+
+            >>> print(alg.derivative(x) * square)
+            (2*x1) 𝐞₁ + (2*x2) 𝐞₂ + (2*x3) 𝐞₃
+        """
         selected = [(i, arg) for i, arg in enumerate(arguments) if arg is not None]
         if len(selected) != 1:
-            raise TypeError('Select one vector argument to differentiate.')
+            raise TypeError('Select one argument to differentiate.')
         (position, argument), = selected
         value = argument if isinstance(argument, (MultiVector, TapeRecorder)) else None
         if value is not None:
             if value.algebra != self:
                 raise AlgebraError('The derivative and its argument belong to different algebras.')
             argument = value.mvtype if isinstance(value, TapeRecorder) else type(value)
-            if not issubclass(argument, Vector) and value.grades == (1,):
-                argument = Vector
-        if not isinstance(argument, MultiVectorType) or not issubclass(argument, Vector):
-            raise TypeError('The selected derivative argument must be a vector or a vector type.')
-        return DifferentialOperator(self._vector_derivative(argument), (position,), value)
+        if not isinstance(argument, MultiVectorType):
+            raise TypeError('The selected derivative argument must be a multivector or a multivector type.')
+        return DifferentialOperator(self._derivative(argument), (position,), value)
 
     @cached_property
-    def _vector_derivative(self) -> GeometricFunction:
-        """ The function of a vector derivative: its placeholder, which a type hint selects the vector space of. """
+    def _derivative(self) -> GeometricFunction:
+        """ The function of a derivative: its placeholder, which a type hint selects the blades of. """
         return _geometric_function_of(self, '∂', lambda v: v, [self.mvtype])
 
     def _compute_sign(self, bin_pair: tuple[int, int]):
