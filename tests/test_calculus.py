@@ -367,14 +367,14 @@ def test_torus_knot_velocity_is_directional_derivative(symbolic):
 
 
 def test_elementary_function_needs_an_implementation():
-    pga = Algebra(3, 0, 1, namespace={})
+    alg = Algebra(3, namespace={})
 
-    @pga.geometric_function(symbolic=True)
-    def rotor(x: Vector):
-        return ((x | pga.blades.e1) * pga.blades.e12).exp()
+    @alg.geometric_function(symbolic=True)
+    def f(x: Vector):
+        return alg.scalar([alg.elementary.cos((x | alg.blades.e1).e)])
 
-    with pytest.raises(NameError, match='stumpff'):
-        rotor(pga.vector([0, 1, 0, 0]))
+    with pytest.raises(NameError, match='cos'):
+        f(alg.vector([1, 0, 0]))
 
 
 def test_registered_elementary_function_differentiates():
@@ -388,24 +388,35 @@ def test_registered_elementary_function_differentiates():
     assert same((alg.derivative(Scalar) * f)(0.5), alg.scalar([1 - np.tanh(0.5) ** 2]))
 
 
+@alg.geometric_function(symbolic=True)
+def rotor(x: Vector):
+    """ A rotation in the e12 plane by the angle x · e1, which is zero at e2. """
+    return ((x | alg.blades.e1) * alg.blades.e12).exp()
+
+
 def test_symbolic_exp_at_zero_angle():
-    pga = Algebra(3, 0, 1)
-
-    @pga.geometric_function(symbolic=True)
-    def rotor(x: Vector):
-        return ((x | pga.blades.e1) * pga.blades.e12).exp()
-
-    assert same(rotor(pga.vector([0, 0, 1, 0])), pga.scalar([1]))
+    assert same(rotor(alg.blades.e2), alg.scalar([1]))
 
 
 def test_exp_differentiates_at_zero_angle():
-    pga = Algebra(3, 0, 1)
+    e1, e2, _ = alg.frame
+    d = alg.derivative(Vector)
+    assert same(((e1 | d) * rotor)(e2), alg.blades.e12)
+    # Only x · e1 varies, so twice the vector derivative is e1 e1 e12 e12 R = -R.
+    assert same((d * (d * rotor))(e2), alg.scalar([-1]))
 
-    @pga.geometric_function(symbolic=True)
-    def rotor(x: Vector):
-        return ((x | pga.blades.e1) * pga.blades.e12).exp()
 
-    assert same(((pga.blades.e1 | pga.derivative(Vector)) * rotor)(pga.vector([0, 0, 1, 0])), pga.blades.e12)
+def test_nested_directional_derivatives_give_mixed_partials(symbolic):
+    e1, e2, _ = alg.frame
+
+    @alg.geometric_function(symbolic=symbolic)
+    def f(x: Vector):
+        return alg.scalar([alg.elementary.cos((x | e1).e) * (x | e2).e ** 2])
+
+    d1, d2 = e1 | alg.derivative(Vector), e2 | alg.derivative(Vector)
+    x = alg.vector([0.3, 1, 0])
+    assert same((d2 * (d1 * f))(x), alg.scalar([-2 * np.sin(0.3)]))
+    assert same((d1 * (d1 * f))(x), alg.scalar([-np.cos(0.3)]))
 
 
 def test_chain_rule_through_norm(symbolic):

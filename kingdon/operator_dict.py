@@ -548,7 +548,7 @@ class GeometricFunction:
             inputs = list(mvs[:count])
             for p, base in zip(positions, mvs[count:]):
                 inputs[p] = base
-            return _differentiate(operator.codegen, inputs, [(p, mvs[p]) for p in positions])
+            return _differentiate(operator.codegen, inputs, self._open_positions, [(p, mvs[p]) for p in positions])
 
         hints = list(operator.codegen_input_types.values())
         template = f"differential({_print_template(operator)}, {', '.join('{%d}' % (count + i) for i in range(len(positions)))})"
@@ -679,7 +679,7 @@ class DifferentialOperator:
             terms = []
             for partials, coefficient in self._terms(mvs[count:]).items():
                 if set(partials) <= free:
-                    variation = _differentiate(operator.codegen, mvs[:count], [(f._open_positions[p], ops.dict_to_multivector({key: 1}, algebra)) for p, key in partials])
+                    variation = _differentiate(operator.codegen, mvs[:count], f._open_positions, [(f._open_positions[p], ops.dict_to_multivector({key: 1}, algebra)) for p, key in partials])
                     terms.append(product(variation, coefficient) if right else product(coefficient, variation))
             return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
@@ -721,13 +721,14 @@ def _bind_differential_operator(f: GeometricFunction, args):
     return d
 
 
-def _differentiate(function, mvs, directions):
+def _differentiate(function, mvs, varying, directions):
     """
     The mixed differential of :code:`function(*mvs)` along each
     (position, direction) pair, from one evaluation on hyper-dual
     coefficients: the bivectors :math:`e_{2j} e_{2j+1}` of a null
     algebra commute and square to zero, so the coefficient of their
-    product is the mixed derivative.
+    product is the mixed derivative. The inputs at the positions in
+    :code:`varying` get hyper-dual coefficients, the others are kept.
     """
     directions = list(directions)
     if not directions:
@@ -737,7 +738,8 @@ def _differentiate(function, mvs, directions):
     def lift(mv, key=0):
         return type(mv).fromkeysvalues(mv.algebra, mv.keys(), [dual.mvtype.fromkeysvalues(dual, (key,), [v], raw=True) for v in mv.values()], raw=True)
 
-    inputs = [lift(mv) for mv in mvs]
+    # Curried inputs stay as they are, since one may be the direction of a nested derivative, which builds a polynomial from it.
+    inputs = [lift(mv) if i in varying else mv for i, mv in enumerate(mvs)]
     for j, (position, direction) in enumerate(directions):
         inputs[position] = ops.add(inputs[position], lift(direction, 3 << 2 * j))
     result, top = function(*inputs).asmvtype(), (1 << 2 * len(directions)) - 1

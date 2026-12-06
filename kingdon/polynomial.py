@@ -948,7 +948,8 @@ def elementary_function(name: str, derivative: Callable | None = None) -> Callab
         values = dict(x.items())
         key = next((k for k in values if k), None)
         if key is None:
-            return function(values.get(0, 0))
+            # Kept a multivector, since nested derivatives use the same algebra one level down, where it would be read as its dual part.
+            return ops.dict_to_multivector({0: function(values.get(0, 0))}, x.algebra)
         unit = 3 * (key & -key)
         p = ops.dict_to_multivector({k: v for k, v in values.items() if not k & unit}, x.algebra)
         q = ops.dict_to_multivector({k ^ unit: v for k, v in values.items() if k & unit}, x.algebra)
