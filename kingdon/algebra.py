@@ -200,9 +200,7 @@ class Algebra:
         e('sin', lambda x: e.cos(x))
         e('sqrt', lambda x: 1 / (2 * e.sqrt(x)))
         e('sinc', lambda x: (e.cos(x) - e.sinc(x)) / x)  # Unnormalized, sin(x) / x, unlike numpy.sinc.
-        # Up to stumpff5, which second derivatives of exp need.
-        for k in range(6):
-            e(f'stumpff{k}', lambda z, k=k: (k * getattr(e, f'stumpff{k + 2}')(z) - getattr(e, f'stumpff{k + 1}')(z)) / 2)
+        e('stumpff', lambda z, k: (k * e.stumpff(z, k + 2) - e.stumpff(z, k + 1)) / 2)
         if self.lambdifier is None:
             self.lambdifier = partial(lambdify, namespace=self.namespace)
 

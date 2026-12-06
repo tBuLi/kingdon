@@ -905,19 +905,21 @@ class ElementaryFunction(str):
     polynomial, such as cos(x1).
 
     It is a factor of a monomial like any other symbol, and knows its
-    derivative, so it differentiates by the chain rule.
+    derivative, so it differentiates by the chain rule. The params are
+    constants of a family of functions, such as the order k of
+    stumpff(x, k), and are written into the generated code.
     """
-    def __new__(cls, name: str, arg: RationalPolynomial, derivative: Callable):
-        self = super().__new__(cls, f'{name}({arg})')
-        self.name, self.arg, self.derivative = name, arg, derivative
+    def __new__(cls, name: str, arg: RationalPolynomial, derivative: Callable, params: tuple = ()):
+        self = super().__new__(cls, f"{name}({', '.join([str(arg), *map(repr, params)])})")
+        self.name, self.arg, self.derivative, self.params = name, arg, derivative, params
         return self
 
     def __getnewargs__(self):
-        return self.name, self.arg, self.derivative
+        return self.name, self.arg, self.derivative, self.params
 
     def diff(self, var) -> RationalPolynomial:
         """ Differentiate with respect to var by the chain rule. """
-        return self.derivative(self.arg) * self.arg.diff(var)
+        return self.derivative(self.arg, *self.params) * self.arg.diff(var)
 
     def depends_on(self, symbols: Collection[str]) -> bool:
         """ Whether the argument contains any of the symbols, also inside nested elementary functions. """
@@ -935,26 +937,30 @@ def elementary_function(name: str, derivative: Callable | None = None) -> Callab
     :class:`ElementaryFunction`, which generated code looks up by name
     in the algebra's namespace. On a hyper-dual number it
     differentiates automatically, to any order.
+
+    Arguments after the first are constants that select a member of a
+    family, as in stumpff(x, k), and are passed on to the derivative,
+    as in lambda x, k: (k * stumpff(x, k + 2) - stumpff(x, k + 1)) / 2.
     """
-    def missing(x):
+    def missing(x, *params):
         raise TypeError(f'The elementary function {name} has no derivative; register one with alg.elementary({name!r}, derivative).')
     derivative = derivative or missing
 
-    def function(x):
+    def function(x, *params):
         if not hasattr(x, 'algebra'):
             arg = x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x))
-            return RationalPolynomial.fromname(ElementaryFunction(name, arg, derivative))
+            return RationalPolynomial.fromname(ElementaryFunction(name, arg, derivative, params))
         # A hyper-dual number is p + q ε for a nilpotent unit ε of which p and q are free, so f(p + q ε) = f(p) + f'(p) q ε.
         values = dict(x.items())
         key = next((k for k in values if k), None)
         if key is None:
             # Kept a multivector, since nested derivatives use the same algebra one level down, where it would be read as its dual part.
-            return ops.dict_to_multivector({0: function(values.get(0, 0))}, x.algebra)
+            return ops.dict_to_multivector({0: function(values.get(0, 0), *params)}, x.algebra)
         unit = 3 * (key & -key)
         p = ops.dict_to_multivector({k: v for k, v in values.items() if not k & unit}, x.algebra)
         q = ops.dict_to_multivector({k ^ unit: v for k, v in values.items() if k & unit}, x.algebra)
-        variation = ops.dict_to_multivector({k | unit: v for k, v in (derivative(p) * q).items()}, x.algebra)
-        return variation + function(p)
+        variation = ops.dict_to_multivector({k | unit: v for k, v in (derivative(p, *params) * q).items()}, x.algebra)
+        return variation + function(p, *params)
     function.__name__ = function.__qualname__ = name
     return function
 
