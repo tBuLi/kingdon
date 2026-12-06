@@ -498,7 +498,7 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
 def _elementary_function_names(exprs) -> set[str]:
     """ The names of the elementary functions that the expressions call, also inside their arguments. """
     functions = set().union(*(e.elementary_functions() for e in exprs if isinstance(e, RationalPolynomial)))
-    return {f.name for f in functions} | _elementary_function_names([f.arg for f in functions]) if functions else set()
+    return {f.name for f in functions} | _elementary_function_names([arg for f in functions for arg in f.args]) if functions else set()
 
 
 def lambdify(

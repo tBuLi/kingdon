@@ -1,5 +1,6 @@
 """ The :class:`Algebra`, which holds the signature, basis and blades of a geometric algebra, and the operators acting on its multivectors. """
 import inspect
+import math
 import operator
 import re
 from itertools import product
@@ -38,11 +39,12 @@ KVECTORS = [Scalar, Vector, Bivector, Trivector, Quadvector, Pentavector, Hexave
 class ElementaryFunctions(dict):
     """The elementary functions of an algebra, by name, for use inside
     geometric functions. Calling it registers one, as in
-    alg.elementary('cos', lambda x: -alg.elementary.sin(x)), and
+    alg.elementary('cos', lambda x: -alg.elementary.sin(x)) with one partial
+    derivative for each variable argument, and
     attribute access looks one up, as in alg.elementary.cos.
     """
-    def __call__(self, name: str, derivative: Callable | None = None) -> Callable:
-        self[name] = elementary_function(name, derivative)
+    def __call__(self, name: str, *partials: Callable) -> Callable:
+        self[name] = elementary_function(name, *partials)
         return self[name]
 
     def __getattr__(self, name):
@@ -91,10 +93,8 @@ class Algebra:
         :class:`~kingdon.polynomial.RationalPolynomial` class.
     :param lambdifier: The function that turns the symbolic expressions of an operation into a python function.
         Defaults to :func:`~kingdon.codegen.lambdify`; provide your own to take over code generation entirely.
-    :param namespace: The namespace the generated code runs in. It supplies the implementations of the elementary
-        functions that symbolic code calls, such as :code:`cos`, :code:`sin`, :code:`sinc` and :code:`sqrt`.
-        Defaults to their :mod:`numpy` implementations; provide your own for other coefficient types.
-        Each implementation belongs to the elementary function of the same name in :code:`elementary`.
+    :param namespace: The namespace the generated code runs in, providing the implementations of the
+        :ref:`elementary functions <geom_funcs:Elementary functions>`.
     :param simp_func: This function is applied as a filter function to every multivector coefficient.
     :param pretty_blade: character to use for basis blades when pretty printing to string. Default is 𝐞.
     :param large: if true this is considered a large algebra. This means various cashing options are removed to save
@@ -199,8 +199,8 @@ class Algebra:
         e('cos', lambda x: -e.sin(x))
         e('sin', lambda x: e.cos(x))
         e('sqrt', lambda x: 1 / (2 * e.sqrt(x)))
-        e('sinc', lambda x: (e.cos(x) - e.sinc(x)) / x)  # Unnormalized, sin(x) / x, unlike numpy.sinc.
         e('stumpff', lambda z, k: (k * e.stumpff(z, k + 2) - e.stumpff(z, k + 1)) / 2)
+        e('atan2c', lambda z, c, k: e.atan2c(z, c, k + 1), lambda z, c, k: (-1) ** (k + 1) * math.factorial(k) / (z + c * c) ** (k + 1))
         if self.lambdifier is None:
             self.lambdifier = partial(lambdify, namespace=self.namespace)
 
