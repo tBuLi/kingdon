@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from functools import reduce, cached_property, wraps
 from numbers import Number
 from typing import ClassVar, TYPE_CHECKING
-from types import EllipsisType, SimpleNamespace
+from types import EllipsisType
 import re
+import warnings
 
 import numpy as np
 import sympy as sp
@@ -848,29 +849,16 @@ class MultiVector(metaclass=MultiVectorType):
         r"""
         Calculate the exponential of simple bivectors, meaning a bivector that squares to a scalar.
         Works for python numbers, for symbolic expressions using sympy, and for arrays that implement :code:`__array_namespace__` of the array API standard, such as numpy and jax arrays.
-        For other coefficients, or for more control, it is possible to explicitly provide a `cosh`, `sinhc`, and `sqrt` function.
-        If you provide one, you must provide all.
+        To provide your own implementation, overwrite :ref:`stumpff <geom_funcs:Elementary functions>`.
 
         Each element of an array gets the formula that fits its square, and the coefficients keep their dtype, be it real or complex.
         A :code:`NotImplementedError` is raised for a bivector that is not simple.
 
-        The argument to `sqrt` is the scalar :math:`s = \langle x^2 \rangle_0`, while the input to the
-        `cosh` and `sinhc` functions is the output of the sqrt function applied to :math:`s`.
-
-        For example, for a simple rotation `kingdon`'s implementation is equivalent to
-
-        .. code-block ::
-
-            alg = Algebra(2)
-            x = alg.bivector(e12=1)
-            x.exp(
-                cosh=np.cos,
-                sinhc=lambda l: np.sinc(l / np.pi),
-                sqrt=lambda s: (-s)**0.5,
-            )
+        The `cosh`, `sinhc` and `sqrt` arguments are deprecated.
         """
         square = _simple_square(self)
         if all(f is not None for f in (cosh, sinhc, sqrt)):
+            warnings.warn('The cosh, sinhc and sqrt arguments of exp are deprecated; register a stumpff implementation with Algebra(namespace=...) instead.', FutureWarning, stacklevel=2)
             length = sqrt(square)
             return self * sinhc(length) + cosh(length)
 
@@ -878,54 +866,31 @@ class MultiVector(metaclass=MultiVectorType):
             # Adding the blade rather than the number 1 lets the algebra find the type of the result, e.g. a Translation.
             return self + self.algebra.blades.e
 
-        # Our own symbols, or the hyper-dual numbers of a derivative, which multiply each coefficient as a scalar.
-        if isinstance(square, (RationalPolynomial, MultiVector)):
-            # Functions of the square rather than of its root, which would divide by zero in derivatives at zero angle.
-            e = self.algebra.elementary
-            s = e.stumpff(-square, 1)
-            return self.map(lambda v: v * s) + self.algebra.scalar([e.stumpff(-square, 0)])
-
-        if self.issymbolic:
+        functions = _functions(self, square)
+        if functions is None:  # Assume sympy
             # sin(x)/x rather than sinc, which sympy can not simplify away when taking the logarithm of the result.
             length = (-square) ** sp.S.Half
             return self * sp.Piecewise((1, sp.Eq(square, 0)), (sp.sin(length) / length, True)) + sp.cos(length)
 
-        xp, zero, hyperbolic, length = _branches(square)
-        # Zero for rotations, whose cosh would overflow for large angles.
-        hyperbolic_length = xp.where(hyperbolic, length, 0)
-        c = xp.where(hyperbolic, xp.cosh(hyperbolic_length), xp.cos(length))
-        s = xp.where(hyperbolic, xp.sinh(hyperbolic_length), xp.sin(length)) / length
-        return self * xp.where(zero, 1, s) + xp.where(zero, 1, c)
+        # Functions of the square rather than of its root, which would divide by zero in derivatives at zero angle.
+        stumpff = functions['stumpff']
+        s = stumpff(-square, 1)
+        return self.map(lambda v: v * s) + self.algebra.scalar([stumpff(-square, 0)])
 
     def log(self: "Bireflection", atanh=None, sqrt=None) -> "Bivector":
         r"""
         Calculate the principal logarithm of a simple rotor.
 
-        For :math:`R = c + V`, where :math:`V^2` is scalar, rotations use :math:`V\,\operatorname{atan2}(\sqrt{-V^2}, c)/\sqrt{-V^2}`.
-        Boosts and dilations use :math:`V\,\operatorname{atanh}(\sqrt{V^2}/c)/\sqrt{V^2}`, and translations give :math:`V/c`.
+        For :math:`R = c + V`, where :math:`V^2` is scalar, rotations give :math:`V\,\operatorname{atan2}(\sqrt{-V^2}, c)/\sqrt{-V^2}`.
+        Boosts and dilations give :math:`V\,\operatorname{atanh}(\sqrt{V^2}/c)/\sqrt{V^2}`, and translations give :math:`V/c`.
         Positive scalar rescaling leaves the result unchanged.
+        To provide your own implementation, overwrite :ref:`atan2c <geom_funcs:Elementary functions>`.
 
         Rotation logarithms have magnitude at most :math:`\pi`; whole windings cannot be recovered.
         For boosts, dilations and translations :math:`R` and :math:`-R` have the same logarithm, and where :math:`V^2 > c^2` the result is :code:`nan`.
         As for :meth:`exp`, a :code:`NotImplementedError` is raised when :math:`V` is not simple, or when :math:`R` has grades other than 0 and 2.
 
-        It is possible to explicitly provide an `atanh` and `sqrt` function.
-        If you provide one, you must provide both.
-        The argument to `sqrt` is the scalar :math:`s = \langle V^2 \rangle_0`. With :code:`l = sqrt(s)` and the norm :code:`r = (c*c - s) ** 0.5`,
-        the logarithm is the half-angle formula :code:`V * 2 * atanh(l / (r + c)) / l`, which covers rotations up to :math:`\pi` without a two-argument inverse.
-        Just as :meth:`exp` takes `cos` as `cosh` for a rotation, `log` takes `atan` as `atanh`.
-        Since :code:`l` is zero for a translation, the provided functions can not give its logarithm.
-
-        For example, for a simple rotation `kingdon`'s implementation is equivalent to
-
-        .. code-block ::
-
-            alg = Algebra(2)
-            R = alg.bivector(e12=1).exp()
-            R.log(
-                atanh=np.arctan,
-                sqrt=lambda s: (-s)**0.5,
-            )
+        The `atanh` and `sqrt` arguments are deprecated.
 
         See Graded Symmetry Groups: Plane and Simple, section 9.3:
         https://arxiv.org/html/2107.03771v1#S9.SS3
@@ -935,12 +900,14 @@ class MultiVector(metaclass=MultiVectorType):
         bivector = self.grade(2)
         square, scalar = _simple_square(bivector), self.e
         if atanh is not None and sqrt is not None:
+            warnings.warn('The atanh and sqrt arguments of log are deprecated; register an atan2c implementation with Algebra(namespace=...) instead.', FutureWarning, stacklevel=2)
             length = sqrt(square)
             # Not the given sqrt, which can flip the sign of its argument.
             norm = (scalar * scalar - square) ** 0.5
             return bivector * (2 * atanh(length / (norm + scalar)) / length)
 
-        if self.issymbolic:
+        functions = _functions(self, square, scalar)
+        if functions is None:
             square = sp.sympify(square)
             if square == 0:
                 return bivector / scalar
@@ -950,17 +917,8 @@ class MultiVector(metaclass=MultiVectorType):
                                            (sp.atanh(length / scalar).rewrite(sp.log).rewrite(sp.exp).simplify() / length, square > 0),
                                            (sp.atan2(length, scalar) / length, True))
 
-        # Adding zero times the other gives a python number the shape, dtype and device of an array next to it.
-        square, scalar = square + 0 * scalar, scalar + 0 * square
-        xp, zero, hyperbolic, length = _branches(square)
-        ratio = xp.where(hyperbolic, length, 0) / xp.where(hyperbolic, scalar, 1)
-        # atan2(l, c) as 2 atan(l / (r + c)) with r the norm, since atan2 does not take complex numbers.
-        # For a negative c the equal 2 atan((r - c) / l) avoids the cancellation in r + c.
-        norm = xp.sqrt(scalar * scalar + length * length)
-        positive = scalar == xp.abs(scalar)
-        half_angle = xp.where(positive, length / (norm + xp.where(positive, scalar, norm)), (norm - scalar) / length)
-        angle = xp.where(hyperbolic, xp.atanh(ratio), 2 * xp.atan(half_angle))
-        return bivector * (xp.where(zero, 1, angle / length) / xp.where(zero, scalar, 1))
+        factor = functions['atan2c'](-square, scalar, 0)
+        return bivector.map(lambda v: v * factor)
 
     def polarity(self):
         """ Polarity dual, see :meth:`dual`. """
@@ -1177,31 +1135,15 @@ def _simple_square(x):
     return square.e
 
 
-def _branches(square):
-    r"""
-    The array namespace of `square`, where it is zero, where it is a positive real number, and the length :math:`\sqrt{\pm s}`, which is real for a real `square`.
-    Zeros are replaced by one before taking the root, so that no element gives a nan or inf in a branch of :code:`where` that is not selected,
-    since the backend evaluates both branches, and so does its gradient.
+def _functions(x, *coefficients):
     """
-    xp = _namespace(square)
-    zero = square == 0
-    # Comparing to the absolute value rather than ordering also finds the positive reals among complex numbers.
-    hyperbolic = (square != 0) & (square == xp.abs(square))
-    length = xp.sqrt(xp.where(zero, 1, xp.where(hyperbolic, square, -square)))
-    return xp, zero, hyperbolic, length
-
-
-def _namespace(x):
-    """ The namespace with the array API functions for `x`. """
-    if isinstance(x, Number):
-        # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
-        return SimpleNamespace(
-            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=lambda x: x ** 0.5,
-            cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
-        )
-    if hasattr(x, '__array_namespace__'):
-        return x.__array_namespace__()
-    raise TypeError(f'{type(x).__name__} does not implement __array_namespace__ of the array API standard, so its functions are unknown. Provide them instead, see the docstring.')
+    Where :meth:`MultiVector.exp` and :meth:`MultiVector.log` of `x` find their functions of the `coefficients`: 
+    the elementary functions for our own symbols and for the hyper-dual numbers of a derivative, 
+    the numerical implementations of the namespace otherwise, or :code:`None` for sympy.
+    """
+    if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients):
+        return x.algebra.elementary
+    return None if x.issymbolic else x.algebra.namespace
 
 
 def _union_keys(mvs: list[MultiVector]) -> tuple[int, ...]:

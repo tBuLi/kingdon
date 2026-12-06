@@ -12,7 +12,7 @@ from einops import rearrange, reduce, repeat, pack, unpack, einsum, asnumpy, par
 from einops.tests import FLOAT_REDUCTIONS
 from einops.tests.test_layers import rearrangement_patterns, reduction_patterns
 
-from kingdon import Algebra, MultiVector, stack
+from kingdon import Algebra, MultiVector, Vector, stack
 import kingdon.einops_backend  # noqa: F401  # registers KingdonBackend with einops. Do not remove.
 
 # A small algebra used throughout these tests.
@@ -176,14 +176,27 @@ def test_exp_log_gradients():
 
 
 def test_exp_without_array_namespace():
-    """ Arrays without __array_namespace__, such as torch tensors, need to be given the functions. """
+    """ Arrays without __array_namespace__, such as torch tensors, need implementations registered in the namespace. """
     torch = pytest.importorskip('torch')
     angles = torch.tensor([-0.8, 0., 0.4], dtype=torch.float64)
-    bivectors = Algebra(2).bivector(angles[None, :])
-    with pytest.raises(TypeError, match='__array_namespace__'):
-        bivectors.exp()
-    rotors = bivectors.exp(cosh=torch.cos, sinhc=lambda l: torch.sinc(l / math.pi), sqrt=lambda s: (-s) ** 0.5)
+    with pytest.raises(TypeError, match='namespace'):
+        Algebra(2).bivector(angles[None, :]).exp()
+    stumpff = lambda z, k: torch.cos(z.sqrt()) if k == 0 else torch.sinc(z.sqrt() / math.pi)
+    rotors = Algebra(2, namespace={'stumpff': stumpff}).bivector(angles[None, :]).exp()
     assert allclose(rotors.e, torch.cos(angles))
+
+
+def test_elementary_functions_use_the_array_namespace():
+    """ The default elementary functions keep jax arrays jax arrays, so code that calls them can be traced. """
+    jax = pytest.importorskip('jax')
+    algebra = Algebra(2)
+
+    @algebra.geometric_function(symbolic=True)
+    def f(x: Vector):
+        return algebra.scalar([algebra.elementary.cos((x | algebra.blades.e1).e)])
+
+    angles = jax.numpy.asarray([-0.8, 0., 0.4])
+    assert allclose(jax.jit(lambda a: f(algebra.vector([a, 0 * a])).e)(angles), jax.numpy.cos(angles))
 
 
 def values_asarray(xp, values, broadcast=False):

@@ -460,3 +460,19 @@ def test_division_must_give_finite_order():
     assert same(((d / (1 + (d ^ d))) * square)(x), (d * square)(x))
     with pytest.raises(TypeError):
         alg.blades.e1 / d
+
+
+def test_log_differentiates(gf):
+    """ log(c + s e12) is atan2(s, c) e12, which differentiates at the identity and past a quarter turn, also twice. """
+    e1, e2, _ = alg.frame
+
+    @gf
+    def f(x: Vector):
+        return ((x | e2) + (x | e1) * alg.blades.e12).log()
+
+    d1, d2 = e1 | alg.derivative(Vector), e2 | alg.derivative(Vector)
+    for s, c in ((0., 1.), (0.3, 1.), (0.3, -0.8)):
+        x, n = alg.vector([s, c, 0]), s * s + c * c
+        assert same((d1 * f)(x), alg.bivector(e12=c / n))
+        assert same((d2 * f)(x), alg.bivector(e12=-s / n))
+        assert same((d2 * (d1 * f))(x), alg.bivector(e12=(s * s - c * c) / n ** 2))

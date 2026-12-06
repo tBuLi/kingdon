@@ -392,3 +392,17 @@ To rotate a bivector :code:`B`, use :code:`R >> B` and not :code:`(R >> Vector).
 :code:`R >> B` compiles faster, and it is easier to read.
 The outermorphism does fewer operations in each call: for a full rotor in :code:`Algebra(3)`, it does 9 multiplications, while :code:`R >> B` does 18.
 But with floats the call itself takes most of the time, so the outermorphism can only be faster for a batch.
+
+Elementary functions
+--------------------
+
+A geometric function that calls a function from :code:`alg.elementary` can be differentiated.
+Register a new one with one partial derivative per argument, and its implementation in :code:`alg.namespace`:
+
+::
+
+    >>> tanh = alg.elementary('tanh', lambda x: 1 - alg.elementary.tanh(x) ** 2)
+    >>> alg.namespace['tanh'] = np.tanh
+
+To provide your own implementation of an existing function, overwrite it in :code:`alg.namespace`.
+:meth:`~kingdon.multivector.MultiVector.exp` uses :func:`~kingdon.elementary_function.stumpff` and :meth:`~kingdon.multivector.MultiVector.log` uses :func:`~kingdon.elementary_function.atan2c`.

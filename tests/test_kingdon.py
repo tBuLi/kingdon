@@ -1117,19 +1117,20 @@ def test_exp_coefficient_types():
             assert np.allclose(B.exp().log().e12, value)
 
 def test_exp_log_with_given_functions():
-    """ When the user gives their own functions to exp and log, those are used instead of the ones kingdon would choose. """
-    B = Algebra(2).bivector(e12=np.array([0.3, -1.2]))
-    R = B.exp(cosh=np.cos, sinhc=lambda l: np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
-    assert np.allclose(R.e, np.cos(B.e12))
-    L = R.log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5)
-    assert np.allclose(L.e12, B.e12)
-    boost = Algebra(1, 1).bivector(e12=np.array([0.3, -1.2]))
-    assert np.allclose(boost.exp().log(atanh=np.arctanh, sqrt=np.sqrt).e12, boost.e12)
-    # Rotations beyond a quarter turn come back, and so do complex ones.
-    angles = np.array([2.5, -3., 0.5 + 0.3j])
-    assert np.allclose(Algebra(2).bivector(e12=angles).exp().log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5).e12, angles)
-    doubled = Algebra(2).bivector(e12=1.).exp(cosh=lambda l: 2 * np.cos(l), sinhc=lambda l: 2 * np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
-    assert np.allclose(doubled.values(), [2 * np.cos(1), 2 * np.sin(1)])
+    """ When the user gives their own functions to exp and log, those are used instead of the ones kingdon would choose, with a deprecation warning. """
+    with pytest.warns(FutureWarning, match='namespace'):
+        B = Algebra(2).bivector(e12=np.array([0.3, -1.2]))
+        R = B.exp(cosh=np.cos, sinhc=lambda l: np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
+        assert np.allclose(R.e, np.cos(B.e12))
+        L = R.log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5)
+        assert np.allclose(L.e12, B.e12)
+        boost = Algebra(1, 1).bivector(e12=np.array([0.3, -1.2]))
+        assert np.allclose(boost.exp().log(atanh=np.arctanh, sqrt=np.sqrt).e12, boost.e12)
+        # Rotations beyond a quarter turn come back, and so do complex ones.
+        angles = np.array([2.5, -3., 0.5 + 0.3j])
+        assert np.allclose(Algebra(2).bivector(e12=angles).exp().log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5).e12, angles)
+        doubled = Algebra(2).bivector(e12=1.).exp(cosh=lambda l: 2 * np.cos(l), sinhc=lambda l: 2 * np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
+        assert np.allclose(doubled.values(), [2 * np.cos(1), 2 * np.sin(1)])
 
 def test_exp_log_not_simple():
     """ exp and log raise for elements that are not simple, unless the parts that make them so are zero. """

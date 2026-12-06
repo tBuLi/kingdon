@@ -639,7 +639,7 @@ class Polynomial:
             if isinstance(s, (list, tuple)):
                 return Polynomial(s).tosympy()
             if isinstance(s, ElementaryFunction):
-                return getattr(sympy, s.name)(s.arg.tosympy())
+                return getattr(sympy, s.name)(*(arg.tosympy() for arg in s.args), *s.params)
             return Symbol(s) if isinstance(s, str) else s
         preprocessed = (monomial if len(monomial) == 1 else monomial[1:] if monomial[0] == 1 else monomial
                         for monomial in self.args)
@@ -901,66 +901,70 @@ class RationalPolynomial:
 
 
 class ElementaryFunction(str):
-    """A symbol whose value is an elementary function of a rational
-    polynomial, such as cos(x1).
+    """A symbol whose value is an elementary function of rational
+    polynomials, such as cos(x1).
 
     It is a factor of a monomial like any other symbol, and knows its
-    derivative, so it differentiates by the chain rule. The params are
-    constants of a family of functions, such as the order k of
-    stumpff(x, k), and are written into the generated code.
+    partial derivatives, so it differentiates by the chain rule. The
+    params are constants of a family of functions, such as the order k
+    of stumpff(x, k), and are written into the generated code.
     """
-    def __new__(cls, name: str, arg: RationalPolynomial, derivative: Callable, params: tuple = ()):
-        self = super().__new__(cls, f"{name}({', '.join([str(arg), *map(repr, params)])})")
-        self.name, self.arg, self.derivative, self.params = name, arg, derivative, params
+    def __new__(cls, name: str, args: tuple[RationalPolynomial, ...], partials: tuple[Callable, ...], params: tuple = ()):
+        self = super().__new__(cls, f"{name}({', '.join([*map(str, args), *map(repr, params)])})")
+        self.name, self.args, self.partials, self.params = name, args, partials, params
         return self
 
     def __getnewargs__(self):
-        return self.name, self.arg, self.derivative, self.params
+        return self.name, self.args, self.partials, self.params
 
     def diff(self, var) -> RationalPolynomial:
         """ Differentiate with respect to var by the chain rule. """
-        return self.derivative(self.arg, *self.params) * self.arg.diff(var)
+        return sum(partial(*self.args, *self.params) * arg.diff(var) for partial, arg in zip(self.partials, self.args))
 
     def depends_on(self, symbols: Collection[str]) -> bool:
-        """ Whether the argument contains any of the symbols, also inside nested elementary functions. """
+        """ Whether an argument contains any of the symbols, also inside nested elementary functions. """
         return any(f in symbols or isinstance(f, ElementaryFunction) and f.depends_on(symbols)
-                   for polynomial in (self.arg.numer, self.arg.denom) for _, *factors in polynomial.args for f in factors)
+                   for arg in self.args for polynomial in (arg.numer, arg.denom) for _, *factors in polynomial.args for f in factors)
 
 
-def elementary_function(name: str, derivative: Callable | None = None) -> Callable:
-    """Make an elementary function from its name and its optional
-    derivative.
+def elementary_function(name: str, *partials: Callable) -> Callable:
+    """Make an elementary function from its name and its partial
+    derivatives, one for each variable argument.
 
-    The derivative is written in terms of other elementary functions,
-    as in cos = elementary_function('cos', lambda x: -sin(x)). On a
-    rational polynomial the function gives an
+    The partial derivatives are written in terms of other elementary
+    functions, as in cos = elementary_function('cos', lambda x: -sin(x)).
+    On rational polynomials the function gives an
     :class:`ElementaryFunction`, which generated code looks up by name
-    in the algebra's namespace. On a hyper-dual number it
-    differentiates automatically, to any order.
+    in the algebra's namespace. On hyper-dual numbers it differentiates
+    automatically, to any order. Without partial derivatives it takes
+    one variable argument, but can not be differentiated.
 
-    Arguments after the first are constants that select a member of a
-    family, as in stumpff(x, k), and are passed on to the derivative,
-    as in lambda x, k: (k * stumpff(x, k + 2) - stumpff(x, k + 1)) / 2.
+    Arguments after the variable ones are constants that select a
+    member of a family, as in stumpff(x, k), and are passed on to the
+    partial derivatives, as in
+    lambda x, k: (k * stumpff(x, k + 2) - stumpff(x, k + 1)) / 2.
     """
-    def missing(x, *params):
+    def missing(*args):
         raise TypeError(f'The elementary function {name} has no derivative; register one with alg.elementary({name!r}, derivative).')
-    derivative = derivative or missing
+    partials = partials or (missing,)
 
-    def function(x, *params):
-        if not hasattr(x, 'algebra'):
-            arg = x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x))
-            return RationalPolynomial.fromname(ElementaryFunction(name, arg, derivative, params))
-        # A hyper-dual number is p + q ε for a nilpotent unit ε of which p and q are free, so f(p + q ε) = f(p) + f'(p) q ε.
-        values = dict(x.items())
-        key = next((k for k in values if k), None)
+    def function(*args):
+        args, params = args[:len(partials)], args[len(partials):]
+        algebra = next((x.algebra for x in args if hasattr(x, 'algebra')), None)
+        if algebra is None:
+            args = tuple(x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x)) for x in args)
+            return RationalPolynomial.fromname(ElementaryFunction(name, args, partials, params))
+        # A hyper-dual number is p + q ε for a nilpotent unit ε of which p and q are free, so f(p + q ε) = f(p) + Σ ∂f(p) q ε.
+        values = [dict(x.items()) if hasattr(x, 'algebra') else {0: x} for x in args]
+        key = next((k for v in values for k in v if k), None)
         if key is None:
             # Kept a multivector, since nested derivatives use the same algebra one level down, where it would be read as its dual part.
-            return ops.dict_to_multivector({0: function(values.get(0, 0), *params)}, x.algebra)
+            return ops.dict_to_multivector({0: function(*(v.get(0, 0) for v in values), *params)}, algebra)
         unit = 3 * (key & -key)
-        p = ops.dict_to_multivector({k: v for k, v in values.items() if not k & unit}, x.algebra)
-        q = ops.dict_to_multivector({k ^ unit: v for k, v in values.items() if k & unit}, x.algebra)
-        variation = ops.dict_to_multivector({k | unit: v for k, v in (derivative(p, *params) * q).items()}, x.algebra)
-        return variation + function(p, *params)
+        p = [ops.dict_to_multivector({k: x for k, x in v.items() if not k & unit}, algebra) for v in values]
+        q = [{k ^ unit: x for k, x in v.items() if k & unit} for v in values]
+        variation = sum(partial(*p, *params) * ops.dict_to_multivector(qi, algebra) for partial, qi in zip(partials, q) if qi)
+        return ops.dict_to_multivector({k | unit: x for k, x in variation.items()}, algebra) + function(*p, *params)
     function.__name__ = function.__qualname__ = name
     return function
 
