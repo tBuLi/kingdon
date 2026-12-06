@@ -882,8 +882,8 @@ class MultiVector(metaclass=MultiVectorType):
         if isinstance(square, (RationalPolynomial, MultiVector)):
             # Functions of the square rather than of its root, which would divide by zero in derivatives at zero angle.
             e = self.algebra.elementary
-            s = e.stumpff1(-square)
-            return self.map(lambda v: v * s) + self.algebra.scalar([e.stumpff0(-square)])
+            s = e.stumpff(-square, 1)
+            return self.map(lambda v: v * s) + self.algebra.scalar([e.stumpff(-square, 0)])
 
         if self.issymbolic:
             # sin(x)/x rather than sinc, which sympy can not simplify away when taking the logarithm of the result.
