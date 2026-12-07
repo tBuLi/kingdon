@@ -212,6 +212,17 @@ def test_composition_keeps_the_value_of_a_multivector_operand(alg, f, a):
     assert same(m(a), expected)
 
 
+@pytest.mark.parametrize('symbolic', [False, True], ids=['recorded', 'symbolic'])
+@pytest.mark.parametrize('values', [[1., 2., 3.], np.arange(6.).reshape(3, 2), sympy.symbols('c1:4')], ids=['float', 'batch', 'sympy'])
+def test_composition_keeps_a_captured_constant_of_any_coefficient_type(symbolic, values):
+    alg = Algebra(3)
+    c, x = alg.vector(values), alg.vector([1., 2., 3.])
+    constant = alg.geometric_function(lambda x: c, symbolic=symbolic)
+    product = alg.geometric_function(lambda x: c * x, symbolic=symbolic)
+    assert same((x * constant)(x), x * c)
+    assert same((x * product)(x), x * c * x)
+
+
 def test_composition_runs_a_symbolic_false_operand_symbolically(alg, a, b, x):
     @alg.add_operator(symbolic=False)
     def recorded(c):

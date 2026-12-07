@@ -1137,9 +1137,14 @@ def _simple_square(x):
 
 def _functions(x, *coefficients):
     """
-    Where :meth:`MultiVector.exp` and :meth:`MultiVector.log` of `x` find their functions of the `coefficients`: 
-    the elementary functions for our own symbols and for the hyper-dual numbers of a derivative, 
-    the numerical implementations of the namespace otherwise, or :code:`None` for sympy.
+    Return where :meth:`MultiVector.exp` and :meth:`MultiVector.log` of
+    `x` get functions such as cos and sqrt from, to apply them to
+    `coefficients`.
+
+    If any of `coefficients` is a RationalPolynomial or a hyper-dual
+    number, return the elementary functions of the algebra of `x`.
+    Otherwise, if `x` is symbolic, as with sympy coefficients, return
+    :code:`None`. For numbers, return the namespace of the algebra.
     """
     if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients):
         return x.algebra.elementary

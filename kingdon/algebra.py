@@ -5,7 +5,7 @@ import operator
 import re
 from itertools import product
 from functools import partial, reduce, cached_property
-from collections import Counter
+from collections import ChainMap, Counter
 from dataclasses import dataclass, field, fields, InitVar
 from collections.abc import Mapping, Callable
 from types import new_class
@@ -29,7 +29,7 @@ from kingdon.multivector import (
     Bireflection, # compositions
     Direction, EVector, UPoint, Point, Translation,  # PGA Types.
 )
-from kingdon.codegen import resolve_layout, CompiledExpression, lambdify
+from kingdon.codegen import resolve_layout, CompiledExpression, lambdify, returning_constants_by_name
 
 operation_field = partial(field, default_factory=dict, init=False, repr=False, compare=False)
 
@@ -202,7 +202,7 @@ class Algebra:
         e('stumpff', lambda z, k: (k * e.stumpff(z, k + 2) - e.stumpff(z, k + 1)) / 2)
         e('atan2c', lambda z, c, k: e.atan2c(z, c, k + 1), lambda z, c, k: (-1) ** (k + 1) * math.factorial(k) / (z + c * c) ** (k + 1))
         if self.lambdifier is None:
-            self.lambdifier = partial(lambdify, namespace=self.namespace)
+            self.lambdifier = partial(lambdify, namespace=ChainMap(self._numeric_internals, self.namespace))
 
         if self.signature is not None:
             counts = Counter(self.signature)
@@ -544,14 +544,15 @@ class Algebra:
 
         def wrap(expr):
             op_name = expr.__name__ if name is None else name
+            codegen = returning_constants_by_name(self, expr)
 
             if not symbolic:
                 if self.large:
                     raise TypeError('A large algebra has no compiled operators to record, use `symbolic=True`.')
-                function = GeometricFunction(OperatorDict(op_name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
+                function = GeometricFunction(OperatorDict(op_name, codegen=codegen, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
             else:
                 function = GeometricFunction(OperatorDict(
-                    op_name, codegen=expr, algebra=self,
+                    op_name, codegen=codegen, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
                     lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs))
             if register:
