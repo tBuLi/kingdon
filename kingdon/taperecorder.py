@@ -8,6 +8,18 @@ if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
 
+def name_constant(algebra: "Algebra", value) -> str:
+    """
+    Store `value` in `algebra` under a new name and return the name,
+    so generated code can look `value` up by it.
+    """
+    name = f'constant{len(algebra._numeric_internals)}'
+    while name in algebra._numeric_internals:
+        name += '_'
+    algebra._numeric_internals[name] = algebra._symbolic_internals[name] = value
+    return name
+
+
 @dataclass(init=False)
 class TapeRecorder:
     algebra: "Algebra"
@@ -58,11 +70,7 @@ class TapeRecorder:
     def from_constant(cls, algebra, value):
         if not isinstance(value, MultiVector):
             value = Scalar.fromkeysvalues(algebra, (0,), (value,), raw=True)
-        name = f'constant{len(algebra._numeric_internals)}'
-        while name in algebra._numeric_internals:
-            name += '_'
-        algebra._numeric_internals[name] = algebra._symbolic_internals[name] = value.values()
-        return cls(algebra, name, value.keys(), type(value), shape=value.shape)
+        return cls(algebra, name_constant(algebra, value.values()), value.keys(), type(value), shape=value.shape)
 
     @property
     def type_layout(self):

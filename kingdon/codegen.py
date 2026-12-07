@@ -15,6 +15,7 @@ import inspect
 import builtins
 import keyword
 import copy
+import numbers
 from functools import partial, update_wrapper
 from types import FunctionType
 
@@ -24,7 +25,7 @@ from sympy import sympify
 
 from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial
 from kingdon.multivector import MultiVector, MultiVectorType, fits_type_shape
-from kingdon.taperecorder import TapeRecorder
+from kingdon.taperecorder import TapeRecorder, name_constant
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
@@ -54,6 +55,8 @@ class CompiledExpression(NamedTuple):
 
     def __call__(self, *mvs):
         issymbolic = any(mv.issymbolic for mv in mvs)
+        if issymbolic:
+            mvs = constants_by_name(self.algebra, mvs)
         values_in = tuple(mv.values() if mv.keys() else () for mv in mvs)  # numba cannot infer the type of an empty list
         values_out = self.func(*values_in) if issymbolic else self.wrapped_func(*values_in)
         simplify = issymbolic and self.simplify and self.algebra.simp_func
@@ -75,6 +78,49 @@ class DirectExpression(CompiledExpression):
     """
     def __call__(self, *mvs):
         return self.wrapped_func(*mvs)
+
+
+def constants_by_name(algebra: Algebra, mvs):
+    """
+    If any of `mvs` holds a RationalPolynomial, return `mvs` with the
+    values of the other multivectors replaced by RationalPolynomials
+    of new names. Values that are numbers or multivectors are kept.
+    If none of `mvs` holds a RationalPolynomial, return `mvs` as is.
+
+    Each replaced value is stored in `algebra` under its new name, so
+    generated code that uses the name finds the value when it runs.
+    Numbers are kept because generated code can contain them as they
+    are.
+    """
+    if not _holds_rat_poly(mvs):
+        return mvs
+    by_name = lambda v: v if isinstance(v, (numbers.Number, MultiVector)) else RationalPolynomial.fromname(name_constant(algebra, v))
+    return [mv if _holds_rat_poly(mv) else type(mv).fromkeysvalues(algebra, mv.keys(), [by_name(v) for v in mv.values()], raw=True) for mv in mvs]
+
+
+def returning_constants_by_name(algebra: Algebra, function):
+    """
+    Return a wrapper of `function` that applies
+    :func:`constants_by_name` to the multivector `function` returns.
+
+    This handles a `function` that returns a constant multivector as it
+    is, such as :code:`lambda x: c`.
+    """
+    def by_name(*mvs):
+        res = function(*mvs)
+        # mvs only come along so constants_by_name can see whether they hold a RationalPolynomial.
+        return constants_by_name(algebra, [*mvs, res])[-1] if isinstance(res, MultiVector) else res
+    return update_wrapper(by_name, function)
+
+
+def _holds_rat_poly(value) -> bool:
+    """
+    Return whether `value` is a RationalPolynomial, or a multivector,
+    list or array that contains one.
+    """
+    if isinstance(value, MultiVector):
+        value = value.values()
+    return isinstance(value, RationalPolynomial) or iterable(value) and any(map(_holds_rat_poly, value))
 
 
 def _simplified(mv: MultiVector) -> MultiVector:
@@ -554,14 +600,16 @@ def lambdify(
     :param output_mv_idx: Index of the multivector that stores the result returned by the codegen function.
         If :code:`None`, the generated function will return the values of the multivector.
     :param namespace: The namespace the generated code runs in, which supplies the implementations of elementary
-        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`namespace`.
+        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`namespace` together
+        with the constants its generated code refers to by name.
     :return: Function that represents that can be used to calculate the values of exprs.
     """
+    namespace = dict(namespace or {})
     cses, _exprs = [], exprs
     cse_pairs, numer_simplified, denom_simplified = None, None, None
 
     flattened_exprs = flatten(exprs)
-    missing = _elementary_function_names(flattened_exprs) - (namespace or {}).keys()
+    missing = _elementary_function_names(flattened_exprs) - namespace.keys()
     if missing:
         raise NameError(f"The generated code calls {', '.join(sorted(missing))}; give the algebra an implementation, e.g. Algebra(..., namespace={{'cos': numpy.cos}}).")
     if exprs and all(isinstance(e, RationalPolynomial) for e in flattened_exprs):
@@ -612,7 +660,7 @@ def lambdify(
     funcstr = func_printer.doprint(funcname, iterable_args, names, _exprs, cses=cses, output_mv_idx=output_mv_idx)
 
     # Provide lambda expression with builtins, and compatible implementation of range
-    namespace = {'builtins': builtins, 'range': range, **(namespace or {}), **(printer.namespace if hasattr(printer, 'namespace') else {})}
+    namespace = {'builtins': builtins, 'range': range, **namespace, **(printer.namespace if hasattr(printer, 'namespace') else {})}
 
     func = _compile_and_cache(funcstr, funcname, namespace)
     func.__module__ = __name__
