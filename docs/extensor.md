@@ -192,7 +192,8 @@ sw(<curried Bireflection>, f(MultiVector, MultiVector, MultiVector))
 A binary operator or a geometric function applied to geometric functions gives a geometric function.
 Each operand brings its own open arguments, so ``f * g`` is ``(a, b) -> f(a) * g(b)``, except for ``f + g`` and ``f - g``, which share them.
 See the developer guide in ``docs/workings.rst``.
-A power ``f ** n`` is repeated application, and ``f ** 0`` is the identity.
+A unary operator acts on the output too and keeps the arguments, so ``f ** 2`` is ``x -> f(x) ** 2``,
+whereas ``kingdon.linalg.matrix_power(f, n)`` applies ``f`` ``n`` times.
 
 ### Geometric functions have a shape
 Currying with arrays gives a geometric function whose shape is the broadcast of the shapes of its curried arguments:

@@ -1,7 +1,13 @@
 """
-Composition and powers, following ADR 0001: each geometric function operand brings its own open arguments in order, except for add and sub between two geometric functions, which share them.
+Composition: every operator and multivector method acts on the output
+of a geometric function. A unary one keeps its arguments. For a binary
+one, each geometric function operand brings its own open arguments in
+order, except in a sum or difference of two geometric functions, which
+share them.
 
-Many mistakes already raise TypeError before `GeometricFunction` exists, so every test first builds its geometric function with `f(Vector)`, which only works once it does.
+Many mistakes already raise TypeError before `GeometricFunction`
+exists, so every test first builds its geometric function with
+`f(Vector)`, which only works once it does.
 """
 import operator
 
@@ -10,6 +16,7 @@ import pytest
 import sympy
 
 from kingdon import Algebra, Bivector, MultiVector, Point, Vector
+from kingdon.linalg import matrix_power
 
 from .geom_funcs_helpers import fails_loudly, isextensor, same, sample
 
@@ -99,6 +106,17 @@ def test_every_binary_method_acts_on_the_output_of_a_geom_func(alg, f, a, x):
         assert same(getattr(alg, name)(f, x)(a), getattr(alg, name)(f(a), x))  # e.g. alg.gp(f, x)(a) == alg.gp(f(a), x)
 
 
+@pytest.mark.parametrize('kind', ['symbolic', *PARTIAL_APPLICATIONS])
+def test_every_unary_method_acts_on_the_output_of_a_geom_func(alg, f, a):
+    methods = [(name, ()) for name in ('neg', '__neg__', 'reverse', '__invert__', 'involute', 'conjugate', 'square', 'normsq', 'inv', 'outerexp', 'polarity', 'unpolarity', 'hodge', 'unhodge', 'dual', 'undual')]
+    for name, args in [*methods, ('grade', (1,)), *(('__pow__', (n,)) for n in (0, 2, 3, -1))]:
+        m = getattr(f, name)(*args)
+        assert m.arguments == f.arguments
+        assert same(m(a), getattr(f(a), name)(*args))  # e.g. (f ** 3)(a) == f(a) ** 3
+    for name in ('reverse', 'inv', 'polarity'):
+        assert same(getattr(alg, name)(f)(a), getattr(alg, name)(f(a)))  # e.g. alg.reverse(f)(a) == alg.reverse(f(a))
+
+
 def test_number_as_an_operand_acts_on_the_output_of_a_geom_func(f, a):
     assert same((2 * f)(a), 2 * f(a))
     assert same((f - 2)(a), f(a) - 2)
@@ -184,7 +202,7 @@ def test_composition_keeps_fixed_components():
 
     p = sample(alg.point)
     assert same(ident(ident)(p), ident(ident(p)))
-    assert same((ident ** 2)(p), p)
+    assert same(matrix_power(ident, 2)(p), p)
 
 
 def test_composition_prints_the_outer_geom_func_around_the_inner_one(alg, h):
@@ -307,39 +325,12 @@ def test_operands_whose_symbol_names_collide_stay_separate():
 
 
 @pytest.mark.parametrize('values_asarray', [np.asarray], ids=['numpy'])
-def test_power_is_repeated_application(f, h, a, b, x):
-    assert same((f ** 2)(a), f(f(a)))
-    assert same((f ** 3)(a), f(f(f(a))))
-    assert same((h ** 2)(a, b, x), h(h(a, b), x))
+def test_matrix_power_is_repeated_composition(alg, f, a):
+    assert same(matrix_power(f, 3)(a), f(f(f(a))))
     K = f.kernel.values()
-    assert np.allclose((f ** 2).kernel.values(), K @ K)
-
-
-def test_power_zero_is_the_identity_whatever_the_geom_func(alg, f, h, a):
+    assert np.allclose(matrix_power(f, 2).kernel.values(), K @ K)
     B = sample(alg.bivector)
-    assert same((f ** 0)(B), B)
-    assert same((h(Vector, Vector) ** 0)(a), a)
-
-
-def test_negative_or_fractional_power_raises_value_error(f):
-    for n in (-1, 0.5):
-        with pytest.raises(ValueError):
-            f ** n
-
-
-def test_pointwise_negation(alg, h, a, b):
-    for f, args in ((h(Vector, Vector), (a, b)), (h(a, Vector), (b,))):
-        for negated in (-f, f.neg(), alg.neg(f)):
-            assert negated.arguments == f.arguments
-            assert same(negated(*args), -f(*args))
-    assert same((alg.neg ** 2)(a), a)
-
-
-def test_other_unary_operations_raise_on_a_geom_func(alg, f):
-    for unary in (operator.invert, abs, alg.reverse, alg.reverse(Vector), alg.square, alg.inv):
-        with pytest.raises(TypeError):
-            unary(f)
-    assert not any(hasattr(f, name) for name in ('reverse', 'square', 'inv', 'dual', 'exp', 'map', 'filter'))
+    assert same(matrix_power(f, 0)(B), B)
 
 
 def test_list_returning_operators_raise_in_composition(alg, f, h, a, b, x):
@@ -366,15 +357,6 @@ def product7(alg7):
         return a * b
 
     return product
-
-
-def test_large_unary_builtin_given_a_geom_func_fails_loudly(alg7, product7):
-    m = product7(sample(alg7.vector))
-    a = sample(alg7.vector)
-    assert same((-m)(a), -m(a))
-    for name in ('reverse', 'involute', 'conjugate', 'square', 'inv', 'normsq', 'polarity', 'unpolarity', 'hodge', 'unhodge'):
-        with fails_loudly():
-            getattr(alg7, name)(m)
 
 
 def test_symbolic_geom_funcs_in_a_large_algebra_compose(alg7, product7):

@@ -264,7 +264,7 @@ class Algebra:
         for f in fields(self):
             if 'codegen' in f.metadata:
                 op_dict = OperatorDict(name=f.name, algebra=self, codegen=f.metadata['codegen'], **code_generator)
-                op = GeometricFunction(op_dict, accepts_geometric_functions=hasattr(GeometricFunction, f.name))
+                op = GeometricFunction(op_dict)
                 self.registry[f.name] = op
                 setattr(self, f.name, op)
 

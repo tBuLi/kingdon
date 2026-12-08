@@ -19,6 +19,7 @@ API Reference
    operators
    reductions
    matrixreps
+   linalg
 
 .. toctree::
    :caption: Visualization
