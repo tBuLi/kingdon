@@ -89,6 +89,26 @@ def to_shape_tuple(func):
     return wrapper
 
 
+def composite(unary_operator):
+    """
+    Mark :code:`unary_operator`, a multivector method that makes more
+    than one call to an operator of the algebra, as composite. Every
+    such method must get this decorator. On a multivector the decorated
+    method just runs :code:`unary_operator`. On a geometric function it
+    hands :code:`unary_operator` and its other arguments to the
+    geometric function, which applies it to its output in a single
+    step. Run step by step instead, a binary operation inside
+    :code:`unary_operator`, such as the division in :code:`normalized`,
+    would give each of its operands its own arguments.
+    """
+    @wraps(unary_operator)
+    def wrapper(self, *args, **kwargs):
+        if isinstance(self, MultiVector):
+            return unary_operator(self, *args, **kwargs)
+        return self._on_output(unary_operator, *args, **kwargs)
+    return wrapper
+
+
 @dataclass(init=False)
 class MultiVector(metaclass=MultiVectorType):
     algebra: "Algebra"
@@ -368,6 +388,7 @@ class MultiVector(metaclass=MultiVectorType):
         grades_in_fixed_layout = {k.bit_count() for k, v in self.type_layout.items() if v != ...}
         return tuple(sorted(grades_in_keys | grades_in_fixed_layout))
 
+    @composite
     def grade(self, *grades):
         """
         Returns a new  :class:`~kingdon.multivector.MultiVector` instance with
@@ -438,6 +459,7 @@ class MultiVector(metaclass=MultiVectorType):
         r""" Squared norm: :math:`x \widetilde{x}`. """
         return self.algebra.normsq(self)
 
+    @composite
     def norm(self):
         r""" Norm: :math:`\sqrt{x \widetilde{x}}`. """
         normsq = self.normsq()
@@ -453,6 +475,7 @@ class MultiVector(metaclass=MultiVectorType):
         """
         return abs(self.norm().e)
 
+    @composite
     def normalized(self):
         """ Normalized version of this multivector. """
         return self / self.norm()
@@ -807,6 +830,7 @@ class MultiVector(metaclass=MultiVectorType):
     def __rand__(self, other):
         return self.algebra.rp(other, self)
 
+    @composite
     def __pow__(self, power, modulo=None):
         # TODO: this should also be taken care of via codegen, but for now this workaround is ok.
         if power == 0:
@@ -845,6 +869,7 @@ class MultiVector(metaclass=MultiVectorType):
         return self.algebra.outertan(self)
 
     # TODO: perhaps exp should a function not a method?
+    @composite
     def exp(self: "Bivector", cosh=None, sinhc=None, sqrt=None) -> "Bireflection":
         r"""
         Calculate the exponential of simple bivectors, meaning a bivector that squares to a scalar.
@@ -877,6 +902,7 @@ class MultiVector(metaclass=MultiVectorType):
         s = stumpff(-square, 1)
         return self.map(lambda v: v * s) + self.algebra.scalar([stumpff(-square, 0)])
 
+    @composite
     def log(self: "Bireflection", atanh=None, sqrt=None) -> "Bivector":
         r"""
         Calculate the principal logarithm of a simple rotor.
@@ -936,6 +962,7 @@ class MultiVector(metaclass=MultiVectorType):
         """ Inverse of :meth:`hodge`. """
         return self.algebra.unhodge(self)
 
+    @composite
     def dual(self, kind='auto'):
         """
         Compute the dual of `self`. There are three different kinds of duality in common usage.
@@ -960,6 +987,7 @@ class MultiVector(metaclass=MultiVectorType):
         else:
             raise ValueError(f'No dual found for kind={kind}.')
 
+    @composite
     def undual(self, kind='auto'):
         """
         Compute the undual of `self`. See :class:`~kingdon.multivector.MultiVector.dual` for more information.

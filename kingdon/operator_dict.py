@@ -366,12 +366,34 @@ class GeometricFunction:
     """
     operator: OperatorDict
     _arguments: tuple = None
-    accepts_geometric_functions: bool = field(default=True, repr=False)
     # replace() passes the root's cache of geometric functions to every specialized or curried view.
     _geometric_functions: dict = field(default_factory=dict, repr=False)
     algebra: Algebra = field(init=False, repr=False)
 
     neg = __neg__ = MultiVector.neg
+    reverse = __invert__ = MultiVector.reverse
+    involute = MultiVector.involute
+    conjugate = MultiVector.conjugate
+    sqrt = MultiVector.sqrt
+    square = MultiVector.square
+    normsq = MultiVector.normsq
+    norm = MultiVector.norm
+    normalized = MultiVector.normalized
+    inv = MultiVector.inv
+    grade = MultiVector.grade
+    __pow__ = MultiVector.__pow__
+    outerexp = MultiVector.outerexp
+    outersin = MultiVector.outersin
+    outercos = MultiVector.outercos
+    outertan = MultiVector.outertan
+    exp = MultiVector.exp
+    log = MultiVector.log
+    polarity = MultiVector.polarity
+    unpolarity = MultiVector.unpolarity
+    hodge = MultiVector.hodge
+    unhodge = MultiVector.unhodge
+    dual = MultiVector.dual
+    undual = MultiVector.undual
     gp = __mul__ = MultiVector.gp
     __rmul__ = MultiVector.__rmul__
     sw = __rshift__ = MultiVector.sw
@@ -399,6 +421,19 @@ class GeometricFunction:
     __rsub__ = MultiVector.__rsub__
     div = __truediv__ = MultiVector.div
     __rtruediv__ = MultiVector.__rtruediv__
+
+    def _on_output(self, unary_operator, *args, **kwargs):
+        """
+        Apply :code:`unary_operator`, given its other arguments
+        :code:`args` and :code:`kwargs`, to the output of this geometric
+        function. It composes this geometric function with one that calls
+        :code:`unary_operator` on its single argument, so the result
+        keeps the arguments of this geometric function. The
+        :func:`~kingdon.multivector.composite` decorator calls this.
+        """
+        template = f"{unary_operator.__name__}({', '.join(['{0}', *map(repr, args), *(f'{k}={v!r}' for k, v in kwargs.items())])})"
+        apply = _cached(self._geometric_functions, (unary_operator, args, tuple(kwargs.items())), lambda: _geometric_function_of(self.algebra, template, lambda x: unary_operator(x, *args, **kwargs), [self.algebra.mvtype], **_codegen_options(self.operator)))
+        return apply(self)
 
     def __post_init__(self):
         self.algebra = self.operator.algebra
@@ -477,14 +512,6 @@ class GeometricFunction:
         if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):
             return self.codes(*args)
         return _bind_arguments(self, *args)
-
-    def __pow__(self, power):
-        """ This geometric function applied :code:`power` times to its own output. """
-        if power != int(power) or power < 0:
-            raise ValueError(f'A geometric function can only be raised to a non-negative integer, not {power}.')
-        if power == 0:
-            return _geometric_function_of(self.algebra, 'identity({0})', lambda a: a, [self.algebra.mvtype])
-        return reduce(lambda composition, _: self(composition), range(power - 1), self)
 
     @cached_property
     def kernel(self) -> MultiVector:
@@ -881,8 +908,6 @@ def _compose(f: GeometricFunction, args, sum_shares=True) -> GeometricFunction:
     geometric function operand takes the open arguments of the first.
     """
     operator = f.operator
-    if not f.accepts_geometric_functions:
-        raise TypeError(f'{operator.name} of a geometric function means that operation on the geometric function itself, which does not exist yet.')
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a geometric function operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
     for declared, hint in zip(f.arguments, operator.codegen_input_types.values()):

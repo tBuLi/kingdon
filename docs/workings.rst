@@ -190,6 +190,11 @@ This asymmetry makes a product or sum of extensors an extensor:
 
 In both cases, the result would have no kernel.
 
-A unary operation on a geometric function, such as :code:`-f` or :code:`f.inv()`, is reserved for that operation on the geometric function itself, as in linear algebra.
-Such an operation raises an error until kingdon implements the operation.
-Thus, adding the operation later breaks no code.
+A unary operation on a geometric function, such as :code:`-f` or :code:`f.inv()`,
+acts on its output and keeps its open arguments.
+A multivector method that makes more than one call to an operator of the algebra, such as :code:`normalized`,
+is marked :func:`~kingdon.multivector.composite`.
+On a geometric function, such a method runs on the output as a single step, so it keeps the open arguments.
+Run step by step, each binary operation inside it would give its operands their own arguments.
+Operations on the geometric function itself, such as :func:`kingdon.linalg.matrix_power`,
+are free functions in :mod:`kingdon.linalg`.

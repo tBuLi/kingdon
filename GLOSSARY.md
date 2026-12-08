@@ -77,7 +77,10 @@ _Avoid_: baking
 A geometric function formed by applying a binary operator or another geometric function to the results of geometric functions.
 
 **Power**:
-A geometric function applied repeatedly to its own output, so `f ** 2` is `f(f)` and `f ** 0` is the identity.
+A geometric function whose output is that of another raised to a power, so `f ** 2` is `f(x) ** 2`.
+
+**Matrix power**:
+A geometric function composed with itself `n` times. For an extensor, its kernel is the `n`th power of the original's kernel as a matrix.
 
 **Kernel**:
 The coefficients of an extensor on the basis blades of its inputs, as a multivector with one extra axis per input. It is not the null space. Called with input types it gives its extensor, and called with multivectors it contracts them with its axes.

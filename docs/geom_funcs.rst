@@ -194,19 +194,26 @@ Thus :code:`double + rotate` has one open argument, with the declared type of th
 The two geometric functions must have the same arity, or the sum raises a :class:`TypeError`.
 A decorated operator takes the open arguments of each geometric function in sequence, even when its function adds the outputs.
 
-The *power* :code:`f ** n` applies a geometric function to its own output :code:`n` times.
-Thus :code:`(f ** 2)(x)` is :code:`f(f(x))`, and :code:`f ** 0` is the identity.
-This is different from :code:`f * f`, which has two open arguments.
-Negative and fractional powers raise a :class:`ValueError`, because they are kept for the inverse and the roots of a geometric function, which are yet to be implemented.
+A unary operator or multivector method also acts on the output,
+and keeps the open arguments of its operand.
+Thus :code:`~f` is :code:`x -> ~f(x)` and :code:`f.normalized()` is :code:`x -> f(x).normalized()`.
+The *power* :code:`f ** 2` is :code:`x -> f(x) ** 2`.
+This differs from :code:`f * f`, which has two open arguments.
+
+To apply a geometric function to its own output :code:`n` times, use :func:`kingdon.linalg.matrix_power`.
+For an extensor this raises the matrix of its kernel to the power :code:`n`.
+A negative or fractional :code:`n` raises a :class:`ValueError`,
+and a geometric function that is not an extensor raises a :class:`TypeError`.
 
 ::
 
-    >>> (rotate ** 2)(a) == rotate(rotate(a))
+    >>> from kingdon.linalg import matrix_power
+    >>> (rotate ** 2)(a) == rotate(a) ** 2
     True
-    >>> (rotate ** 0)(a) == a
+    >>> matrix_power(rotate, 2)(a) == rotate(rotate(a))
     True
-
-:code:`-f`, :code:`f.neg()` and :code:`alg.neg(f)` negate the output of a geometric function pointwise, so :code:`(-f)(*args) == -f(*args)`.
+    >>> matrix_power(rotate, 0)(a) == a
+    True
 
 Extensors and the kernel
 ------------------------
