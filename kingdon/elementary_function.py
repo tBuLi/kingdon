@@ -1,4 +1,4 @@
-""" Numerical implementations of the elementary functions, which generated code looks up by name in :code:`Algebra.namespace`. """
+""" The default runtime implementations of the elementary functions, which generated code looks up by name in :code:`Algebra.namespace`. """
 import math
 from numbers import Number
 from types import SimpleNamespace

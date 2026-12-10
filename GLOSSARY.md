@@ -19,7 +19,7 @@ An `Algebra` argument through which a user can inject specific functionality: `w
 Supporting different coefficient types in multivectors, such as Python numbers, SymPy expressions and NumPy arrays, through the same multivector and geometric function APIs, including currying. This is achieved by making zero assumptions or assertions of what the input coefficients actually are: as long as its a type that supports basic arithmatic, it is a valid coefficient.
 
 **Elementary function**:
-A function such as a cosine, sine or square root, applied to one or more coefficients during a symbolic pass. It may know its first partial derivatives, written in terms of other elementary functions, so geometric functions that use it can still be differentiated. It knows nothing of how it is calculated: the algebra's namespace supplies a numerical implementation under the same name.
+A function such as a cosine, sine or square root, applied to one or more coefficients during a symbolic pass. It may know its first partial derivatives, written in terms of other elementary functions, so geometric functions that use it can still be differentiated. It knows nothing of how it is calculated: the algebra's namespace supplies its runtime implementation under the same name.
 _Avoid_: transcendental function
 
 ### Multivector types
@@ -49,6 +49,14 @@ The object that holds the Python function that defines a geometric function, suc
 **Code generator**:
 The part of an operator dict that makes the code for one set of input types and keys. There are three code generators. The symbolic code generator compiles a symbolic pass. The recording code generator compiles a record of the operators that the defining Python function calls. In a large algebra, the direct code generator calls the defining Python function on the multivectors. The direct code generator compiles nothing.
 _Avoid_: compiler
+
+**Runtime**:
+When generated code runs on coefficients, of any type, SymPy expressions included. Names in generated code then mean what `Algebra.namespace` gives them.
+_Avoid_: numeric, numerical
+
+**Codegen**:
+When generated code runs on RationalPolynomials, as in the symbolic pass of another geometric function, so that it builds code instead of values. Names in generated code then mean the elementary functions.
+_Avoid_: symbolic, which SymPy coefficients also are
 
 **Extensor**:
 A geometric function that is linear in each argument while the others are held fixed. `a * b` is an extensor, while `a + b` is linear but not an extensor. A fixed component counts as the one factor of its argument, so for a type that has one this means linear in homogeneous coordinates.

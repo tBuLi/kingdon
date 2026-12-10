@@ -884,17 +884,15 @@ def _record_on_tape(operator: OperatorDict, args) -> TapeRecorder:
     """
     The tape of a geometric function on tapes, for a function added with
     :code:`symbolic=False` that calls it. It calls the code of the
-    geometric function by a name of its own among the internals of the
-    algebra, by its symbolic code for symbolic input. Captured
-    coefficients live there too so they retain their type.
+    geometric function by a name the algebra defines for it, which
+    means its compiled code at runtime and its symbolic code during
+    codegen. Captured coefficients get names there too so they retain
+    their type.
     """
     algebra = operator.algebra
     tapes = [arg if isinstance(arg, TapeRecorder) else TapeRecorder.from_constant(algebra, arg) for arg in args]
     code = _code_for(operator, tuple((tape.mvtype, tape.keys()) for tape in tapes), [tape.shape for tape in tapes])
-    name = code.func.__name__
-    while algebra._numeric_internals.setdefault(name, code.wrapped_func) is not code.wrapped_func:
-        name += '_'
-    algebra._symbolic_internals[name] = code.func
+    name = algebra._define(code.func.__name__, code.wrapped_func, code.func)
     return TapeRecorder(algebra, f"{name}({', '.join(tape.expr for tape in tapes)})", code.keys_out, code.mvtype)
 
 
