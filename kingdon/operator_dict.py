@@ -608,6 +608,10 @@ class GeometricFunction:
         return _with_arguments(root, tuple(algebra.mvtype if a is Vector else a for a in self.arguments))
 
 
+# Every partial symbol is named with this prefix, so its name tells it apart from other symbols.
+_PARTIAL = '∂'
+
+
 @dataclass(frozen=True)
 class DifferentialOperator:
     """
@@ -635,9 +639,18 @@ class DifferentialOperator:
     value: MultiVector | TapeRecorder | None = None
 
     __array_priority__ = MultiVector.__array_priority__
-    gp, ip, op, cp, acp, lc, rc, sp, rp, add, div = (getattr(MultiVector, name) for name in ('gp', 'ip', 'op', 'cp', 'acp', 'lc', 'rc', 'sp', 'rp', 'add', 'div'))
-    __mul__, __or__, __xor__, __truediv__, __add__, __radd__ = gp, ip, op, div, add, add
+    gp = __mul__ = MultiVector.gp
     __rmul__ = MultiVector.__rmul__
+    ip = __or__ = MultiVector.ip
+    op = __xor__ = MultiVector.op
+    cp = MultiVector.cp
+    acp = MultiVector.acp
+    lc = MultiVector.lc
+    rc = MultiVector.rc
+    sp = MultiVector.sp
+    rp = MultiVector.rp
+    add = __add__ = __radd__ = MultiVector.add
+    div = __truediv__ = MultiVector.div
 
     @property
     def algebra(self):
@@ -675,7 +688,7 @@ class DifferentialOperator:
 
     def _partial(self, p, key) -> str:
         """ The name of the partial symbol along vector :code:`key` of open argument :code:`p`. """
-        return f'∂{p}_{self.algebra.bin2canon[key][1:]}'
+        return f'{_PARTIAL}{p}_{self.algebra.bin2canon[key][1:]}'
 
     def _terms(self, curried) -> dict[tuple[tuple[int, int], ...], MultiVector]:
         """
@@ -710,7 +723,7 @@ class DifferentialOperator:
                     terms.append(product(variation, coefficient) if right else product(coefficient, variation))
             return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
-        operands = _print_template(operator), ''.join(f'∂{p}' for p in reversed(self.positions))
+        operands = _print_template(operator), ''.join(f'{_PARTIAL}{p}' for p in reversed(self.positions))
         template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
         hints = [*operator.codegen_input_types.values(), *(h for h, a in zip(function.codegen_input_types.values(), function.arguments) if not isinstance(a, MultiVectorType))]
         key = 'derivative', id(function.operator), tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments), self.positions, product, right, tuple((p, f.arguments[p]) for p in f._open_positions)
@@ -732,7 +745,7 @@ def _bind_differential_operator(f: GeometricFunction, args):
     if getattr(other, 'algebra', d.algebra) != d.algebra:
         raise AlgebraError('Differential operator operands belong to different algebras.')
     if isinstance(other, GeometricFunction):
-        if product not in (ops.gp, ops.ip, ops.op, ops.cp, ops.acp, ops.lc, ops.rc, ops.sp, ops.rp):
+        if not _acts_on_geometric_function(product):
             raise TypeError('A differential operator acts on a geometric function by a bilinear product.')
         return d._apply(other, product, right=i == 1)
     if isinstance(other, DifferentialOperator) and (d.value is not None or other.value is not None):
@@ -743,9 +756,19 @@ def _bind_differential_operator(f: GeometricFunction, args):
     if function.arity != len(positions):
         raise TypeError('A differential operator only combines with multivectors and other differential operators.')
     d = DifferentialOperator(function, positions, d.value)
-    if product is ops.div and any(name.startswith('∂') for v in d.mv.values() for _, *names in RationalPolynomial(v).denom.args for name in names):
+    if product is ops.div and any(name.startswith(_PARTIAL) for v in d.mv.values() for _, *names in RationalPolynomial(v).denom.args for name in names):
         raise TypeError('Dividing by a differential operator does not give one of finite order.')
     return d
+
+
+def _acts_on_geometric_function(product) -> bool:
+    """
+    Whether a differential operator acts on a geometric function by
+    :code:`product`: every product it delegates to :class:`MultiVector`
+    does, except the sum and quotient, which only compose operators.
+    """
+    method = getattr(DifferentialOperator, product.__name__, None)
+    return product not in (ops.add, ops.div) and method is not None and method is getattr(MultiVector, product.__name__, None)
 
 
 def _differentiate(function, mvs, varying, directions):
