@@ -147,9 +147,9 @@ class Algebra:
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
     namespace: dict = field(default=None, repr=False, compare=False)  # The namespace of generated code, see __post_init__.
     elementary: ElementaryFunctions = field(init=False, repr=False, compare=False)  # The elementary functions for use inside geometric functions, see __post_init__.
-    # Names that generated code defines for other generated code, such as recorded geometric functions and captured constants, for numeric and for symbolic input.
-    _numeric_internals: dict = field(default_factory=dict, init=False, repr=False, compare=False)
-    _symbolic_internals: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    # The names generated code sees when it runs on coefficients, and during the symbolic pass of another geometric function, see :meth:`_define`.
+    _runtime_names: ChainMap = field(init=False, repr=False, compare=False)
+    _codegen_names: ChainMap = field(init=False, repr=False, compare=False)
     _evaluation_extensors: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation extensors, one per output and input types, see :meth:`_evaluation_extensor`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
@@ -195,8 +195,9 @@ class Algebra:
         if self.namespace is None:
             self.namespace = dict(NAMESPACE)
         self.elementary = ElementaryFunctions(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
+        self._runtime_names, self._codegen_names = ChainMap({}, self.namespace), ChainMap({}, self.elementary)
         if self.lambdifier is None:
-            self.lambdifier = partial(lambdify, namespace=ChainMap(self._numeric_internals, self.namespace))
+            self.lambdifier = partial(lambdify, namespace=self._runtime_names)
 
         if self.signature is not None:
             counts = Counter(self.signature)
@@ -463,6 +464,23 @@ class Algebra:
                 cayley[eI, eJ] = '0'
         return cayley
 
+    def _define(self, name: str, runtime, codegen) -> str:
+        """
+        Make `runtime` the value of `name` in generated code that runs
+        on coefficients, of any type, and `codegen` its value during the
+        symbolic pass of another geometric function, and return the
+        name used. If `name` already means something else, a number is
+        appended to it. Defining the same `runtime` under the same
+        `name` again returns that name, so recording a geometric
+        function twice does not store it twice. This is the internal
+        interface through which other kingdon modules add names.
+        """
+        new, i = name, len(self._runtime_names.maps[0])
+        while self._runtime_names.setdefault(new, runtime) is not runtime:
+            new, i = f'{name}{i}', i + 1
+        self._codegen_names[new] = codegen
+        return new
+
     def _evaluation_extensor(self, output: type, inputs: tuple[type]) -> GeometricFunction:
         """
         The evaluation extensor for kernels of the :code:`output` type
@@ -510,10 +528,9 @@ class Algebra:
         Thirdly, using the type annotation `MultiVector[N]` we can signal to compile that the function takes a multivector of shape (:, N).
 
         With default settings (symbolic=False), the decorator will ensure that every GA unary or binary
-        operator is replaced by the corresponding numerical function, and produces
-        numerically much more performant code.
-        However, when `symbolic=True` the expression is symbolically optimized before being turned
-        into a numerical function.
+        operator is replaced by the code compiled for it, and produces
+        much more performant code.
+        However, when `symbolic=True` the expression is symbolically optimized before being compiled.
         This typically results in even more performant code, at the expense of extra cost for the first execution.
 
         :param expr: Python function of a valid kingdon GA expression.

@@ -1172,7 +1172,8 @@ def _functions(x, *coefficients):
     If any of `coefficients` is a RationalPolynomial or a hyper-dual
     number, return the elementary functions of the algebra of `x`.
     Otherwise, if `x` is symbolic, as with sympy coefficients, return
-    :code:`None`. For numbers, return the namespace of the algebra.
+    :code:`None`. For any other coefficients, return the runtime
+    implementations in the namespace of the algebra.
     """
     if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients):
         return x.algebra.elementary

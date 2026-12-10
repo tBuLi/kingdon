@@ -25,7 +25,7 @@ from sympy import sympify
 
 from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial
 from kingdon.multivector import MultiVector, MultiVectorType, fits_type_shape
-from kingdon.taperecorder import TapeRecorder, name_constant
+from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
 
@@ -94,7 +94,7 @@ def constants_by_name(algebra: Algebra, mvs):
     """
     if not _holds_rat_poly(mvs):
         return mvs
-    by_name = lambda v: v if isinstance(v, (numbers.Number, MultiVector)) else RationalPolynomial.fromname(name_constant(algebra, v))
+    by_name = lambda v: v if isinstance(v, (numbers.Number, MultiVector)) else RationalPolynomial.fromname(algebra._define('constant', v, v))
     return [mv if _holds_rat_poly(mv) else type(mv).fromkeysvalues(algebra, mv.keys(), [by_name(v) for v in mv.values()], raw=True) for mv in mvs]
 
 
@@ -288,20 +288,21 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
 def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
     """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
     func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic_pass.args, symbolic_pass.exprs, funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=symbolic_pass.output_mv_idx)
-    return CompiledExpression(algebra, symbolic_pass.keys, _symbolic_twin(func, algebra), symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+    return CompiledExpression(algebra, symbolic_pass.keys, _codegen_twin(func, algebra), symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
 
 
-def _symbolic_twin(func, algebra):
+def _codegen_twin(func, algebra):
     """
-    :code:`func`, but with the elementary functions of the algebra in
-    place of their numerical implementations when the input holds a
-    RationalPolynomial, such as the symbolic pass of another geometric
-    function. Elementary functions only build RationalPolynomials, so
-    any other input runs :code:`func` itself.
+    :code:`func`, but running on the codegen names of the algebra,
+    such as its elementary functions, instead of their runtime
+    implementations when the input holds a RationalPolynomial, as in
+    the symbolic pass of another geometric function. Elementary
+    functions only build RationalPolynomials, so any other input runs
+    :code:`func` itself.
     """
     if not isinstance(func, FunctionType):
         return func
-    namespace = {**func.__globals__, **algebra.elementary, **algebra._symbolic_internals}
+    namespace = {**func.__globals__, **algebra._codegen_names}
     twin = FunctionType(func.__code__, namespace, func.__name__, func.__defaults__, func.__closure__)
     return update_wrapper(lambda *values: (twin if _holds_rat_poly(values) else func)(*values), func)
 
@@ -371,9 +372,9 @@ def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) ->
     header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
-    func = _build_and_cache_func(header, body_lines, name, namespace={**algebra.namespace, **algebra._numeric_internals}, count_ops=False)
+    func = _build_and_cache_func(header, body_lines, name, namespace=dict(algebra._runtime_names), count_ops=False)
     return CompiledExpression(
-        algebra, res.keys() if not isinstance(res, str) else (0,), _symbolic_twin(func, algebra), res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
+        algebra, res.keys() if not isinstance(res, str) else (0,), _codegen_twin(func, algebra), res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
     )
 
 
