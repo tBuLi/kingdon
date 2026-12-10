@@ -4,6 +4,15 @@ A geometric algebra library that generates specialized code for operations on mu
 
 ## Language
 
+### API
+
+**Math API**:
+What users of kingdon write: `Algebra`, creating multivectors, the operations between them, geometric functions, the decorators that extend these, and the injection hooks. Changing it breaks users and adding to it cannot be undone, so it changes only for a stated reason; everything behind it is free to change.
+_Avoid_: public API
+
+**Injection hook**:
+An `Algebra` argument through which a user can inject specific functionality: `wrapper=`, `namespace=`, `values_asarray=`, `symbolcls` and `codegen_symbolcls`.
+
 ### Coefficients
 
 **Coefficient type agnostic**:
@@ -63,7 +72,7 @@ Specializing a geometric function for the value of one of its open arguments, wh
 Remembering an argument until the call without calculating anything from it in advance, as geometric functions without a symbolic compile do. The result is a geometric function like a curried one, but it has no curried coefficients.
 
 **Factor**:
-To divide the symbolic pass of a curried geometric function into its factors. Currying factors a geometric function only with the symbolic code generator on kingdon's own symbols; otherwise currying is a partial application.
+To divide the symbolic pass of a curried geometric function into its factors. Currying factors a geometric function only with the symbolic code generator on RationalPolynomials; otherwise currying is a partial application.
 _Avoid_: split
 
 **Factors**:
@@ -97,7 +106,7 @@ The array dimensions a geometric function inherits from its curried arguments.
 The extension of an extensor from vectors to vectors to all grades, such that `f(a ^ b) == f(a) ^ f(b)`.
 
 **Symbolic pass**:
-One run of the Python function that defines a geometric function, on symbolic multivectors of given input types and keys. The result is the output of the geometric function, with the output type and layout resolved. Evaluation, currying and kernel extraction share a pass when they use the same symbols, input types, keys and unrolled dimensions. Currying and kernel extraction use Kingdon's own symbols. For the kernel, this symbolic pass is for the whole layout of the declared types. A composition and an outermorphism are geometric functions with a new defining Python function. The symbolic pass of this new Python function runs the defining Python functions of the operands.
+One run of the Python function that defines a geometric function, on symbolic multivectors of given input types and keys. The result is the output of the geometric function, with the output type and layout resolved. Evaluation, currying and kernel extraction share a pass when they use the same symbols, input types, keys and unrolled dimensions. Currying and kernel extraction use RationalPolynomials. For the kernel, this symbolic pass is for the whole layout of the declared types. A composition and an outermorphism are geometric functions with a new defining Python function. The symbolic pass of this new Python function runs the defining Python functions of the operands.
 _Avoid_: symbolic run
 
 **Output grades**:
