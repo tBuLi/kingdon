@@ -293,14 +293,17 @@ def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None,
 
 def _symbolic_twin(func, algebra):
     """
-    :code:`func` with the elementary functions of the algebra in place of
-    their numerical implementations, for symbolic input such as the
-    symbolic pass of another geometric function.
+    :code:`func`, but with the elementary functions of the algebra in
+    place of their numerical implementations when the input holds a
+    RationalPolynomial, such as the symbolic pass of another geometric
+    function. Elementary functions only build RationalPolynomials, so
+    any other input runs :code:`func` itself.
     """
     if not isinstance(func, FunctionType):
         return func
     namespace = {**func.__globals__, **algebra.elementary, **algebra._symbolic_internals}
-    return update_wrapper(FunctionType(func.__code__, namespace, func.__name__, func.__defaults__, func.__closure__), func)
+    twin = FunctionType(func.__code__, namespace, func.__name__, func.__defaults__, func.__closure__)
+    return update_wrapper(lambda *values: (twin if _holds_rat_poly(values) else func)(*values), func)
 
 
 def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:

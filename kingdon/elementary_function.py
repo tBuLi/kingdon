@@ -11,7 +11,7 @@ def _namespace(x):
     if isinstance(x, Number):
         # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
         return SimpleNamespace(
-            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=lambda x: x ** 0.5,
+            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=sqrt,
             cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
         )
     if hasattr(x, '__array_namespace__'):
@@ -94,4 +94,9 @@ def _array_api(name):
     return lambda x: getattr(_namespace(x), name)(x)
 
 
-NAMESPACE = {**{name: _array_api(name) for name in ('cos', 'sin', 'sqrt')}, 'stumpff': stumpff, 'atan2c': atan2c}
+def sqrt(x):
+    """ The square root, as a power, which every number, array and symbolic expression takes. """
+    return x ** 0.5
+
+
+NAMESPACE = {**{name: _array_api(name) for name in ('cos', 'sin')}, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c}
