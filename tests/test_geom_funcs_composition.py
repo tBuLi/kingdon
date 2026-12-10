@@ -108,7 +108,7 @@ def test_every_binary_method_acts_on_the_output_of_a_geom_func(alg, f, a, x):
 
 @pytest.mark.parametrize('kind', ['symbolic', *PARTIAL_APPLICATIONS])
 def test_every_unary_method_acts_on_the_output_of_a_geom_func(alg, f, a):
-    methods = [(name, ()) for name in ('neg', '__neg__', 'reverse', '__invert__', 'involute', 'conjugate', 'square', 'normsq', 'inv', 'outerexp', 'polarity', 'unpolarity', 'hodge', 'unhodge', 'dual', 'undual')]
+    methods = [(name, ()) for name in ('neg', '__neg__', 'reverse', '__invert__', 'involute', 'conjugate', 'square', 'normsq', 'norm', 'normalized', 'inv', 'outerexp', 'polarity', 'unpolarity', 'hodge', 'unhodge', 'dual', 'undual')]
     for name, args in [*methods, ('grade', (1,)), *(('__pow__', (n,)) for n in (0, 2, 3, -1))]:
         m = getattr(f, name)(*args)
         assert m.arguments == f.arguments

@@ -1,6 +1,5 @@
 """ The :class:`Algebra`, which holds the signature, basis and blades of a geometric algebra, and the operators acting on its multivectors. """
 import inspect
-import math
 import operator
 import re
 from itertools import product
@@ -20,7 +19,7 @@ from kingdon.codegen import (
 import kingdon.operators as ops
 from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.taperecorder import TapeRecorder
-from kingdon.polynomial import RationalPolynomial, elementary_function
+from kingdon.polynomial import RationalPolynomial, elementary_function, cos, sin, sqrt, stumpff, atan2c
 from kingdon.elementary_function import NAMESPACE
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -195,12 +194,7 @@ class Algebra:
 
         if self.namespace is None:
             self.namespace = dict(NAMESPACE)
-        e = self.elementary = ElementaryFunctions()
-        e('cos', lambda x: -e.sin(x))
-        e('sin', lambda x: e.cos(x))
-        e('sqrt', lambda x: 1 / (2 * e.sqrt(x)))
-        e('stumpff', lambda z, k: (k * e.stumpff(z, k + 2) - e.stumpff(z, k + 1)) / 2)
-        e('atan2c', lambda z, c, k: e.atan2c(z, c, k + 1), lambda z, c, k: (-1) ** (k + 1) * math.factorial(k) / (z + c * c) ** (k + 1))
+        self.elementary = ElementaryFunctions(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
         if self.lambdifier is None:
             self.lambdifier = partial(lambdify, namespace=ChainMap(self._numeric_internals, self.namespace))
 

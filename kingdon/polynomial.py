@@ -683,7 +683,7 @@ class Polynomial:
         For example, if name_for represents a + b by K0, extracting in
         {'x', 'y'} rewrites a*x + b*x + 2*y as K0*x + 2*y.
         """
-        return _replace_coefficients(self.collect(symbols), name_for)
+        return _replace_coefficients(self.collect(symbols), symbols, name_for)
 
     def diff(self, var):
         """Differentiate with respect to var (string or Polynomial.fromname(string))."""
@@ -836,7 +836,7 @@ class RationalPolynomial:
             *_, last = power_supply(self, -power)
             return 1 / last
         if power == 0.5:
-            return self.fromname(f'{self}**0.5')
+            return sqrt(self)
         *_, last = power_supply(self, power)
         return last
 
@@ -870,9 +870,9 @@ class RationalPolynomial:
         """
         denominator = self.denom.collect(symbols)
         if denominator.keys() <= {()}:
-            return RationalPolynomial(_replace_coefficients(self.numer.collect(symbols), name_for, self.denom))
+            return RationalPolynomial(_replace_coefficients(self.numer.collect(symbols), symbols, name_for, self.denom))
         return RationalPolynomial(self.numer.extract_coefficients(symbols, name_for),
-                                  _replace_coefficients(denominator, name_for))
+                                  _replace_coefficients(denominator, symbols, name_for))
 
     def diff(self, var):
         """Differentiate with respect to var (string or Polynomial.fromname(string)).
@@ -969,14 +969,24 @@ def elementary_function(name: str, *partials: Callable) -> Callable:
     return function
 
 
+cos = elementary_function('cos', lambda x: -sin(x))
+sin = elementary_function('sin', lambda x: cos(x))
+sqrt = elementary_function('sqrt', lambda x: 1 / (2 * sqrt(x)))
+stumpff = elementary_function('stumpff', lambda z, k: (k * stumpff(z, k + 2) - stumpff(z, k + 1)) / 2)
+atan2c = elementary_function('atan2c', lambda z, c, k: atan2c(z, c, k + 1), lambda z, c, k: (-1) ** (k + 1) * math.factorial(k) / (z + c * c) ** (k + 1))
+
+
 def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
+                          symbols: Collection[str],
                           name_for: Callable[[RationalPolynomial], Polynomial],
                           denom: Polynomial = Polynomial(1)) -> Polynomial:
     result = Polynomial([])
     for monomial, coefficient in collected.items():
         if coefficient and (denom != 1 or any(len(term) > 1 for term in coefficient.args)):
             coefficient = name_for(RationalPolynomial(coefficient, denom))
-        result += coefficient * Polynomial([[1, *monomial]])
+        # The coefficients inside the arguments of an elementary function get names too, or the code that applies them could not see them.
+        monomial = [ElementaryFunction(f.name, tuple(arg.extract_coefficients(symbols, name_for) for arg in f.args), f.partials, f.params) if isinstance(f, ElementaryFunction) else f for f in monomial]
+        result += coefficient * Polynomial([[1, *sorted(monomial)]])
     return result
 
 
