@@ -18,7 +18,7 @@ Name the term a structural finding is about: "shallow module", "interface leaks 
 **Depth.** Flag a new or changed module whose interface is about as complex as its implementation: pass-through functions, wrappers that rename, a class that only holds what its caller already had, a parameter that exists to switch between two behaviours. Flag the opposite too: internal code kept shallow, or twisted around, to spare a private caller.
 
 **Coupling.** Flag each of these:
-- a module using another module's private names or private state (`_foo` across files, including writing to another object's `_dict`);
+- a module using another module's private names or private state (`_foo` across files, including writing to another object's `_dict`), unless that name is a deliberate internal interface: a small `_method` its owner offers other kingdon modules, documented as such, so the knowledge behind it stays in one place;
 - a new import edge between kingdon modules; show the edge and ask whether the change justifies it;
 - a test importing or asserting on private names;
 - one piece of knowledge, such as a list of operator names or a dispatch on types, now living in two places.
