@@ -1,0 +1,7 @@
+# Elementary functions are symbols that know their derivative
+
+A monomial in a `RationalPolynomial` is a coefficient followed by symbol names, and an elementary function such as `cos(x1)` is one more such name: a `str` subclass that holds its argument and its derivative, written in terms of other elementary functions. This keeps the fast monomial format instead of falling back to sympy or a nested expression tree, at the price of common subexpression elimination treating each function call as opaque. That one derivative serves both the hyper-dual differentiation, one dual unit at a time, and the chain rule of `.diff`. Generated code looks the function up by name in `Algebra.namespace`, so the user injects its numerical implementation and kingdon stays coefficient type agnostic.
+
+The symbolic and numerical sides are two registries joined only by the name: `Algebra.elementary` holds the elementary functions with their derivatives, `Algebra.namespace` the numerical implementations. Compiled code runs against one or the other depending on whether its input is symbolic, so a geometric function's code works both numerically and inside the symbolic pass of another geometric function. A function in `namespace` without an elementary function under the same name can be evaluated but not differentiated.
+
+An elementary function may take several coefficients, with one partial derivative for each, so that the numerical care a function needs, such as the branch of the logarithm near a half turn, stays inside its one implementation in `namespace`.
