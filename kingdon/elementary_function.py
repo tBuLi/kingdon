@@ -1,9 +1,12 @@
 """ The default runtime implementations of the elementary functions, which generated code looks up by name in :code:`Algebra.namespace`. """
+import inspect
 import math
+from functools import singledispatch, wraps
 from numbers import Number
 from types import SimpleNamespace
 
 import numpy as np
+import sympy
 
 
 def _namespace(x):
@@ -17,6 +20,24 @@ def _namespace(x):
     if hasattr(x, '__array_namespace__'):
         return x.__array_namespace__()
     raise TypeError(f'{type(x).__name__} does not implement __array_namespace__ of the array API standard, so its functions are unknown. Register implementations for it with Algebra(namespace=...).')
+
+
+def _promote_coefficients(dispatcher):
+    """
+    Promote the coefficients of `dispatcher`, its positional-only
+    parameters, to one type before it dispatches on them.
+    """
+    count = sum(p.kind is inspect.Parameter.POSITIONAL_ONLY for p in inspect.signature(dispatcher).parameters.values())
+
+    # Keyword arguments are passed on, since a parameter after the coefficients may be given by name.
+    @wraps(dispatcher)
+    def promoted(*args, **kwargs):
+        coefficients, parameters = args[:count], args[count:]
+        if count > 1:
+            # Zero times the others gives a coefficient their type, shape, dtype and device, without changing its value.
+            coefficients = [x + sum(0 * y for j, y in enumerate(coefficients) if j != i) for i, x in enumerate(coefficients)]
+        return dispatcher(*coefficients, *parameters, **kwargs)
+    return promoted
 
 
 def _branches(square):
@@ -33,21 +54,31 @@ def _branches(square):
     return xp, zero, hyperbolic, length
 
 
-def stumpff(z, k: int):
-    r"""The Stumpff function
-    :math:`c_k(z) = \sum_n (-z)^n / (2n+k)!`, so :math:`c_0(z) = \cos\sqrt{z}`
-    and :math:`c_1(z) = \sin\sqrt{z}/\sqrt{z}`, or cosh and sinh for
-    negative :math:`z`, for python numbers and for arrays of the array
-    API. Further orders follow from the recursion
-    :math:`c_{k+2} = (1/k! - c_k) / z`. Close to zero these closed forms
-    lose all precision, so there it sums the series, out to where the
-    recursion, which loses precision with every order, is accurate again.
-    """
+@_promote_coefficients
+@singledispatch
+def cos(x, /):
+    """ The cosine of `x`. """
+    return _namespace(x).cos(x)
+
+
+@_promote_coefficients
+@singledispatch
+def sin(x, /):
+    """ The sine of `x`. """
+    return _namespace(x).sin(x)
+
+
+@_promote_coefficients
+@singledispatch
+def stumpff(z, /, k: int):
+    r""" The Stumpff function :math:`c_k(z) = \sum_n (-z)^n / (2n+k)!`. """
     xp = _namespace(z)
+    # Close to zero the closed forms lose all precision, so there the series takes over.
     far = xp.abs(z) > k + 1
     # Each branch sees only values it is finite for, since where evaluates, and differentiates, both.
     zf, zn = xp.where(far, z, 2), xp.where(far, 0, z)
     if k > 1:
+        # The recursion c_{k+2} = (1/k! - c_k) / z, which loses precision with every order, so the series reaches further out for higher k.
         closed = (1 / math.factorial(k - 2) - stumpff(zf, k - 2)) / zf
     else:
         _, _, hyperbolic, length = _branches(-zf)
@@ -57,19 +88,13 @@ def stumpff(z, k: int):
     return xp.where(far, closed, sum((-zn) ** n / float(math.factorial(2 * n + k)) for n in range(12)))
 
 
-def atan2c(z, c, k: int):
-    r"""The k-th derivative to :math:`z` of
-    :math:`f(z, c) = \operatorname{atan2}(\sqrt{z}, c)/\sqrt{z}`, or
-    :math:`\operatorname{atanh}(\sqrt{-z}/c)/\sqrt{-z}` for negative
-    :math:`z` and :math:`1/c` at zero, for python numbers and for arrays
-    of the array API. Further orders follow from the recursion
-    :math:`2z f_{k+1} = (-1)^k k!\,c/(z+c^2)^{k+1} - (2k+1) f_k`. For a
-    positive :math:`c` and a small :math:`z` this loses all precision,
-    so there it sums the series in :math:`w = z/c^2`,
-    :math:`f_k = (-1)^k c^{-2k-1} \sum_{n \ge k} n!/(n-k)!\,(-w)^{n-k}/(2n+1)`.
+@_promote_coefficients
+@singledispatch
+def atan2c(z, c, /, k: int):
+    r"""
+    The `k`-th derivative to `z` of
+    :math:`f(z, c) = \operatorname{atan2}(\sqrt{z}, c)/\sqrt{z}`.
     """
-    # Adding zero times the other gives a python number the shape, dtype and device of an array next to it.
-    z, c = z + 0 * c, c + 0 * z
     xp, zero, hyperbolic, length = _branches(-z)
     positive = c == xp.abs(c)
     if k == 0:
@@ -80,6 +105,7 @@ def atan2c(z, c, k: int):
         half_angle = xp.where(positive, length / (norm + xp.where(positive, c, norm)), (norm - c) / length)
         angle = xp.where(hyperbolic, xp.atanh(ratio), 2 * xp.atan(half_angle))
         return xp.where(zero, 1, angle / length) / xp.where(zero, c, 1)
+    # The recursion 2z f_{k+1} = (-1)^k k! c/(z+c^2)^{k+1} - (2k+1) f_k, and near zero the series in w = z/c^2 instead.
     near = positive & (xp.abs(z) < xp.abs(c * c) / 4)
     # Each branch sees only values it is finite for, since where evaluates, and differentiates, both.
     zf, zn, cn = xp.where(near, c * c, z), xp.where(near, z, 0), xp.where(near, c, 1)
@@ -89,9 +115,38 @@ def atan2c(z, c, k: int):
     return xp.where(near, series, closed)
 
 
-def _array_api(name):
-    """ The array API function `name`, from the namespace of its argument. """
-    return lambda x: getattr(_namespace(x), name)(x)
+@stumpff.register(sympy.Expr)
+def _(z, /, k: int):
+    r""" The Stumpff function :math:`c_k(z)` of a SymPy expression `z`. """
+    if k == 0:
+        return sympy.cos(sympy.sqrt(z))
+    # sin(x)/x rather than sinc, which SymPy can not simplify away when taking the logarithm of the result.
+    closed = sympy.sin(sympy.sqrt(z)) / sympy.sqrt(z) if k == 1 else (1 / sympy.factorial(k - 2) - stumpff(z, k - 2)) / z
+    return sympy.Piecewise((1 / sympy.factorial(k), sympy.Eq(z, 0)), (closed, True))
+
+
+@atan2c.register(sympy.Expr)
+def _(z, c, /, k: int):
+    """ The function :func:`atan2c` of SymPy expressions `z` and `c`. """
+    if k > 0:
+        closed = ((-1) ** (k - 1) * sympy.factorial(k - 1) * c / (z + c * c) ** k - (2 * k - 1) * atan2c(z, c, k - 1)) / (2 * z)
+        return sympy.Piecewise(((-1) ** k * sympy.factorial(k) / (2 * k + 1) / c ** (2 * k + 1), sympy.Eq(z, 0)), (closed, True))
+    square = -z
+    length = abs(square) ** sympy.S.Half
+    # Written as a logarithm of exponentials atanh simplifies, such that the logarithm of a symbolic boost gives back its bivector.
+    return sympy.Piecewise((1 / c, sympy.Eq(square, 0)), (sympy.atanh(length / c).rewrite(sympy.log).rewrite(sympy.exp).simplify() / length, square > 0), (sympy.atan2(length, c) / length, True))
+
+
+@cos.register(sympy.Expr)
+def _(x, /):
+    """ The cosine of a SymPy expression `x`. """
+    return sympy.cos(x)
+
+
+@sin.register(sympy.Expr)
+def _(x, /):
+    """ The sine of a SymPy expression `x`. """
+    return sympy.sin(x)
 
 
 def sqrt(x):
@@ -99,4 +154,4 @@ def sqrt(x):
     return x ** 0.5
 
 
-NAMESPACE = {**{name: _array_api(name) for name in ('cos', 'sin')}, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c}
+NAMESPACE = {'cos': cos, 'sin': sin, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c}

@@ -891,16 +891,9 @@ class MultiVector(metaclass=MultiVectorType):
             # Adding the blade rather than the number 1 lets the algebra find the type of the result, e.g. a Translation.
             return self + self.algebra.blades.e
 
-        functions = _functions(self, square)
-        if functions is None:  # Assume sympy
-            # sin(x)/x rather than sinc, which sympy can not simplify away when taking the logarithm of the result.
-            length = (-square) ** sp.S.Half
-            return self * sp.Piecewise((1, sp.Eq(square, 0)), (sp.sin(length) / length, True)) + sp.cos(length)
-
         # Functions of the square rather than of its root, which would divide by zero in derivatives at zero angle.
-        stumpff = functions['stumpff']
-        s = stumpff(-square, 1)
-        return self.map(lambda v: v * s) + self.algebra.scalar([stumpff(-square, 0)])
+        stumpff = _functions(self, square)['stumpff']
+        return self * self.algebra.scalar([stumpff(-square, 1)]) + self.algebra.scalar([stumpff(-square, 0)])
 
     @composite
     def log(self: "Bireflection", atanh=None, sqrt=None) -> "Bivector":
@@ -932,19 +925,11 @@ class MultiVector(metaclass=MultiVectorType):
             norm = (scalar * scalar - square) ** 0.5
             return bivector * (2 * atanh(length / (norm + scalar)) / length)
 
-        functions = _functions(self, square, scalar)
-        if functions is None:
-            square = sp.sympify(square)
-            if square == 0:
-                return bivector / scalar
-            length = abs(square) ** sp.S.Half
-            # Written as a logarithm of exponentials atanh simplifies, such that the logarithm of a symbolic boost gives back its bivector.
-            return bivector * sp.Piecewise((1 / scalar, sp.Eq(square, 0)),
-                                           (sp.atanh(length / scalar).rewrite(sp.log).rewrite(sp.exp).simplify() / length, square > 0),
-                                           (sp.atan2(length, scalar) / length, True))
+        if isinstance(square, Number) and square == 0:
+            # Dividing by c, rather than multiplying by the 1/c of atan2c, keeps a translation with integer coefficients exact.
+            return bivector / scalar
 
-        factor = functions['atan2c'](-square, scalar, 0)
-        return bivector.map(lambda v: v * factor)
+        return bivector * self.algebra.scalar([_functions(self, square, scalar)['atan2c'](-square, scalar, 0)])
 
     def polarity(self):
         """ Polarity dual, see :meth:`dual`. """
@@ -1170,14 +1155,11 @@ def _functions(x, *coefficients):
     `coefficients`.
 
     If any of `coefficients` is a RationalPolynomial or a hyper-dual
-    number, return the elementary functions of the algebra of `x`.
-    Otherwise, if `x` is symbolic, as with sympy coefficients, return
-    :code:`None`. For any other coefficients, return the runtime
+    number, return the elementary functions of the algebra of `x`, so
+    that codegen builds code. Otherwise return the runtime
     implementations in the namespace of the algebra.
     """
-    if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients):
-        return x.algebra.elementary
-    return None if x.issymbolic else x.algebra.namespace
+    return x.algebra.elementary if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients) else x.algebra.namespace
 
 
 def _union_keys(mvs: list[MultiVector]) -> tuple[int, ...]:
