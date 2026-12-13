@@ -34,7 +34,7 @@ Build **deep** modules: a small interface over a large implementation, so a chan
 ## Style
 
 - One idea per line, however long. Break a line only when it holds more than one idea; never wrap code to PEP8's line limit.
-- Docstrings are plain English, wrapped at 72 characters. Start with a sentence saying what the function does with its own parameters, by name, then say why in short sentences. They must make sense to a reader who has not read the surrounding code.
+- Docstrings are plain English, wrapped at 72 characters. They say only what the function does with its own parameters, by name, as briefly as possible. They must make sense to a reader who has not read the surrounding code.
 - Comments say *why*, when the code cannot. Code says what it does; version control holds what it used to do.
 - Write as little code as possible. Prefer deleting and reusing over adding.
 - Call the symbols of a symbolic pass `RationalPolynomial` in prose and `rat_poly` in names.
