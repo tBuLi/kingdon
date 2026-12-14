@@ -499,9 +499,22 @@ class Algebra:
         warnings.warn("Use @alg.add_operator instead of @alg.register", FutureWarning)
         return self.add_operator(expr, name=name, symbolic=symbolic)
 
-    def add_operator(self, expr=None, /, *, name=None, register=True, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+    def add_operator(self, expr=None, /, **kwargs):
         """
-        Add a new operator to the algebra, compiled to optimize its execution times.
+        Create a geometric function from :code:`expr` with
+        :meth:`geometric_function` and its :code:`kwargs`, and add it to the
+        algebra's operator registry under its name.
+        """
+        def wrap(expr):
+            function = self.geometric_function(expr, **kwargs)
+            self.registry[function.operator.name] = function
+            return function
+
+        return wrap if expr is None else wrap(expr)
+
+    def geometric_function(self, expr=None, /, *, name=None, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+        """
+        Create a geometric function, compiled to optimize its execution times.
         The function must accept multivectors as input arguments and is assumed to either
         return a single multivector or to :code:`set` one of the input multivectors.
 
@@ -509,15 +522,15 @@ class Algebra:
 
         .. code-block ::
 
-            @alg.add_operator(symbolic=True)
+            @alg.geometric_function(symbolic=True)
             def proj(a, b):
                 return (a | b) / b
 
-            @alg.add_operator(symbolic=True)
+            @alg.geometric_function(symbolic=True)
             def proj_allocated(a, b, c):
                 c.set((a | b) / b)
 
-            @alg.add_operator(symbolic=True)
+            @alg.geometric_function(symbolic=True)
             def proj(mvs: MultiVector[2]):
                 a, b = mvs
                 return (a | b) / b
@@ -537,7 +550,6 @@ class Algebra:
         :param expr: Python function of a valid kingdon GA expression.
         :param name: (optional) name by which the function will be known to the algebra.
             By default, this is the `expr.__name__`.
-        :param register: Store the function in the algebra's operator registry.
         :param symbolic: (optional) If true, the expression is symbolically optimized.
             By default this is False, given the cost of optimizing large expressions.
         :param codegen_symbolcls: (optional) The class to use for symbolic multivectors.
@@ -567,15 +579,9 @@ class Algebra:
                     op_name, codegen=codegen, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
                     lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs))
-            if register:
-                self.registry[op_name] = function
             return function
 
         return wrap if expr is None else wrap(expr)
-
-    def geometric_function(self, expr=None, /, **kwargs):
-        """Create a geometric function with the same options as :meth:`add_operator`, without registering it."""
-        return self.add_operator(expr, register=False, **kwargs)
 
     def compile(self, expr=None, /, *mvs, symbolic=True, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs) -> CompiledExpression:
         """
