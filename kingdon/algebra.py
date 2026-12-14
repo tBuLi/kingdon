@@ -17,7 +17,8 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import AlgebraError, DifferentialOperator, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
+from kingdon.derivative import DifferentialOperator
+from kingdon.operator_dict import AlgebraError, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.taperecorder import TapeRecorder
 from kingdon.polynomial import RationalPolynomial, elementary_function, cos, sin, sqrt, stumpff, atan2c
 from kingdon.elementary_function import NAMESPACE
@@ -385,7 +386,7 @@ class Algebra:
         blades. Blades without an inverse, those of a degenerate metric,
         have no reciprocal and are not differentiated along.
 
-        The result is a :class:`~kingdon.operator_dict.DifferentialOperator`,
+        The result is a :class:`~kingdon.derivative.DifferentialOperator`,
         which acts on a geometric function by a bilinear product::
 
             >>> alg = Algebra(3)
