@@ -4,7 +4,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from kingdon import Algebra, Bireflection, Bivector, EVector, Scalar, Vector
+from kingdon import Algebra, Bireflection, Bivector, EVector, MultiVector, Scalar, Vector
 
 from .geom_funcs_helpers import same
 
@@ -70,17 +70,22 @@ def gf(symbolic):
     return partial(alg.geometric_function, symbolic=symbolic)
 
 
-def test_differentials(vectors, gf):
+def test_mixed_directional_derivative(vectors, gf):
     x, y, a, b = vectors
     sandwich = gf(lambda x, y: x * y * x)
-    dx, dy, dxy = sandwich.differential(x), sandwich.differential(None, y), sandwich.differential(x, y)
-    assert dx.arity == dy.arity == dxy.arity == 2
-    assert same(dx(a, y), a * y * x + x * y * a)
-    assert same(dy(x, b), x * b * x)
-    assert same(dxy(a, b), a * b * x + x * b * a)
-    # Differentials admit variations of mixed grade.
-    x, a = x + 2, a + 1
-    assert same(sandwich.differential(x)(a, y), a * y * x + x * y * a)
+    dx, dy = alg.derivative(Vector), alg.derivative(None, Vector)
+    assert same(((b | dy) * ((a | dx) * sandwich))(x, y), a * b * x + x * b * a)
+
+
+def test_derivative_over_user_defined_type(symbolic):
+    class Paravector(MultiVector):
+        layout = {'e': ..., 'e1': ..., 'e2': ..., 'e3': ...}
+
+    algebra = Algebra(3, extra_types=[Paravector])
+    sandwich = algebra.geometric_function(lambda x, y: x * y * x, symbolic=symbolic)
+    x, a, y = algebra.paravector([2., 1.5, 2., -1.]), algebra.paravector([1., -1., 3., 0.5]), algebra.vector([2., -1., 3.])
+    d = algebra.derivative(Paravector)
+    assert same((a.sp(d) * sandwich)(x, y), a * y * x + x * y * a)
 
 
 def test_vector_derivatives(vectors, gf):
@@ -203,9 +208,7 @@ def test_constant_coefficients(vectors):
 def test_directional_operator_on_square(vectors):
     x, _, a, _ = vectors
     d = alg.derivative(Vector)
-    result = ((a | d) * square)(x)
-    assert same(result, square.differential(x)(a))
-    assert same(result, a * x + x * a)
+    assert same(((a | d) * square)(x), a * x + x * a)
 
 
 def test_operator_grades():
@@ -264,7 +267,7 @@ def test_rotation_of_vector_derivative(vga2d):
         rotated = (((R >> a) | (R >> d)) * field)(x)
         invariant = ((R >> (a | d)) * field)(x)
         assert same(rotated, invariant)
-        assert same(invariant, field.differential(x)(a))
+        assert same(invariant, ((a | d) * field)(x))
 
     @vga2d.geometric_function
     def quadratic(x):
@@ -423,7 +426,6 @@ def test_chain_rule_through_norm(symbolic):
     vga2d = Algebra(2)
     x = vga2d.vector([3, 4])
     magnitude = vga2d.geometric_function(lambda x: x.norm(), symbolic=symbolic)
-    assert same(magnitude.differential(x)(x), vga2d.scalar([5]))
     assert same((vga2d.derivative(Vector) * magnitude)(x), x / 5)
 
 
@@ -431,7 +433,7 @@ def test_variation_along_coordinate_the_point_does_not_store():
     e1, e2, _ = alg.frame
     d = alg.derivative(Vector)
     assert same((d * identity(Vector))(alg.vector({'e1': 1})), alg.scalar([3]))
-    assert same(identity.differential(e1)(e2), e2)
+    assert same(((e2 | d) * identity)(e1), e2)
 
 
 def test_derivative_space_survives_caching():

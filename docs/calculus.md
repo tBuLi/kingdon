@@ -4,13 +4,13 @@ This API differentiates a Kingdon geometric function directly from its definitio
 
 ## Differentials
 
-For a unary function `f`, `f.differential(x)` is an extensor. Call it with a multivector variation `a` to evaluate the directional derivative
+For a vector `a` and `d = alg.derivative(Vector)`, the directional derivative `((a | d) * f)(x)` of a unary function `f` is
 
 $$
 df_x(a)=\left.\frac{d}{dt}f(x+ta)\right|_{t=0}.
 $$
 
-For several multivector arguments, supply values in the positions to differentiate. Each supplied position then accepts a variation. A `None` or omitted trailing argument stays open with its original meaning. The differential has the same arity as the original function.
+For several arguments, `alg.derivative(None, Vector)` differentiates the second one. The result has the same arity as the original function.
 
 ```python
 from kingdon import Algebra, Vector
@@ -21,13 +21,14 @@ alg = Algebra(3)
 def F(x, y):
     return x * y
 
+dx, dy = alg.derivative(Vector), alg.derivative(None, Vector)
 x, y, a, b = alg.blades.e1, alg.blades.e2, alg.blades.e3, alg.blades.e1
-assert F.differential(x)(a, y) == a * y
-assert F.differential(None, y)(x, b) == x * b
-assert F.differential(x, y)(a, b) == a * b
+assert ((a | dx) * F)(x, y) == a * y
+assert ((b | dy) * F)(x, y) == x * b
+assert ((b | dy) * ((a | dx) * F))(x, y) == a * b
 ```
 
-The last line is the **mixed differential**, taken once in each supplied argument. For comparison, varying both inputs along a single parameter gives the sum of the two first differentials:
+The last line is the **mixed differential**, taken once in each argument. For comparison, varying both inputs along a single parameter gives the sum of the two first differentials:
 
 $$
 \left.\frac{\partial^2}{\partial s\,\partial t}F(x+sa,y+tb)\right|_{s=t=0}=ab,
@@ -136,7 +137,7 @@ For the square and identity functions in Euclidean 3-space, the API gives
 def identity(x):
     return x
 
-assert ((a | d) * q)(x) == q.differential(x)(a) == a * x + x * a
+assert ((a | d) * q)(x) == a * x + x * a
 assert ((a * d) * identity)(x) == 3 * a
 assert ((d * a) * identity)(x) == -a
 ```
@@ -202,7 +203,7 @@ simultaneously rotating the direction and the operator preserves the
 directional derivative:
 
 ```python
-assert (((R >> a) | (R >> d)) * F)(x) == ((R >> (a | d)) * F)(x) == F.differential(x)(a)
+assert (((R >> a) | (R >> d)) * F)(x) == ((R >> (a | d)) * F)(x) == ((a | d) * F)(x)
 ```
 
 ## The shape bivector and the covariant derivative
