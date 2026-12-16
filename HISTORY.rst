@@ -2,6 +2,18 @@
 History
 =======
 
+Unreleased
+----------
+
+**Features**
+
+* Multivectors with scalar coefficients, symbolic or numeric, are now typeset with LaTeX in Jupyter and IPython (#183).
+* ``float(x)`` converts a multivector that is a scalar to a python ``float`` (#174).
+
+**Bugfixes**
+
+* Fixed ``MultiVector.__setattr__`` writing to the wrong coefficient: it used the binary blade key as an index into ``_values`` instead of the position of that key in ``keys()``, so e.g. ``v.e1 = 10`` on ``alg.vector([1, 2, 3])`` overwrote ``e2``, and ``v.e3 = 10`` raised ``IndexError``. Permuted blades such as ``e21`` are now resolved to their canonical blade with the sign flipped, mirroring ``__getattr__`` (#180).
+
 0.1.0 (2023-08-12)
 ------------------
 
@@ -185,3 +197,10 @@ Bugfix: width and height should be direct options to Algebra.graph
 **Bugfixes**
 
 * Codegen no longer builds sums by adding terms one at a time to a growing total, which is quadratic in the number of terms, but pairwise with the new ``kingdon.reductions.tree_sum``. This applies to multiplying polynomials, to the products of multivectors and to common subexpression elimination, so e.g. division in a 5D ``full_layout`` algebra compiles in seconds instead of running forever (#94).
+
+3.3.1 (2026-11-25)
+------------------
+
+**Bugfixes**
+
+* Multivectors are now hashable. Treat this as an unsafe_hash: hashed multivectors are assumed immutable, but that is not enforced. (``3.3.0`` forgot to pack this feature.)

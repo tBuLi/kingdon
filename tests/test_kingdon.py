@@ -122,6 +122,21 @@ def test_getattr_setattr(ga101):
     with pytest.raises(TypeError):
         del X.e
 
+def test_setattr_writes_to_the_right_coefficient(vga3d):
+    # Regression test for #180: __setattr__ used the binary blade key as an
+    # index into _values instead of the position of that key in keys().
+    v = vga3d.vector([1, 2, 3])  # v.keys() == (1, 2, 4)
+    v.e1 = 10
+    assert list(v.values()) == [10, 2, 3]
+    v.e3 = 10  # used to raise IndexError
+    assert list(v.values()) == [10, 2, 10]
+
+    # Permuted blades resolve to their canonical blade, with the sign flipped.
+    X = vga3d.multivector({'e12': 3})
+    X.e21 = 5
+    assert X.e12 == -5
+    assert X.e21 == 5
+
 def test_pss_coefficient(ga101, pga3d):
     assert ga101.multivector({0: 2, 'e12': 3}).pss == 3
     assert ga101.vector([1, 2]).pss == 0
@@ -1170,6 +1185,23 @@ def test_nested_algebra_print():
     x = dalg.multivector(e='x', e0=1)
     x = dalg2.multivector(e=x, e0=1)
     assert str(x ** 2) == "((x**2) + (2*x) 𝐞₀) + ((2*x) + 2 𝐞₀) 𝒇₀"
+
+def test_repr_latex_symbolic(vga3d):
+    a, b = Symbol('a'), Symbol('b')
+    x = vga3d.multivector(e=a, e1=-b, e12=a + b)
+    assert x._repr_latex_() == r'$\displaystyle a - b 𝐞_{1} + \left(a + b\right) 𝐞_{12}$'
+
+def test_repr_latex_numeric_and_zero(vga3d):
+    assert vga3d.vector([1, -2.5, 1 / 3])._repr_latex_() == r'$\displaystyle 𝐞_{1} - 2.5 𝐞_{2} + 0.333 𝐞_{3}$'
+    assert vga3d.vector(np.array([2, 0, -1]))._repr_latex_() == r'$\displaystyle 2 𝐞_{1} - 𝐞_{3}$'
+    assert vga3d.multivector()._repr_latex_() == r'$\displaystyle 0$'
+
+def test_repr_latex_pretty_blade():
+    assert Algebra(2, pretty_blade='f').vector([1, 2])._repr_latex_() == r'$\displaystyle f_{1} + 2 f_{2}$'
+
+@pytest.mark.parametrize('coefficient', [np.ones(2), True, float('nan')])
+def test_repr_latex_falls_back_to_text(vga3d, coefficient):
+    assert vga3d.vector(e1=coefficient, e2=1)._repr_latex_() is None
 
 def test_free_symbols(vga3d):
     X = vga3d.multivector()
