@@ -1180,6 +1180,23 @@ def test_nested_algebra_print():
     x = dalg2.multivector(e=x, e0=1)
     assert str(x ** 2) == "((x**2) + (2*x) 𝐞₀) + ((2*x) + 2 𝐞₀) 𝒇₀"
 
+def test_repr_latex_symbolic(vga3d):
+    a, b = Symbol('a'), Symbol('b')
+    x = vga3d.multivector(e=a, e1=-b, e12=a + b)
+    assert x._repr_latex_() == r'$\displaystyle a - b 𝐞_{1} + \left(a + b\right) 𝐞_{12}$'
+
+def test_repr_latex_numeric_and_zero(vga3d):
+    assert vga3d.vector([1, -2.5, 1 / 3])._repr_latex_() == r'$\displaystyle 𝐞_{1} - 2.5 𝐞_{2} + 0.333 𝐞_{3}$'
+    assert vga3d.vector(np.array([2, 0, -1]))._repr_latex_() == r'$\displaystyle 2 𝐞_{1} - 𝐞_{3}$'
+    assert vga3d.multivector()._repr_latex_() == r'$\displaystyle 0$'
+
+def test_repr_latex_pretty_blade():
+    assert Algebra(2, pretty_blade='f').vector([1, 2])._repr_latex_() == r'$\displaystyle f_{1} + 2 f_{2}$'
+
+@pytest.mark.parametrize('coefficient', [np.ones(2), True, float('nan')])
+def test_repr_latex_falls_back_to_text(vga3d, coefficient):
+    assert vga3d.vector(e1=coefficient, e2=1)._repr_latex_() is None
+
 def test_free_symbols(vga3d):
     X = vga3d.multivector()
     assert X.free_symbols == set()

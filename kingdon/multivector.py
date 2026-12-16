@@ -528,6 +528,16 @@ class MultiVector(metaclass=MultiVectorType):
                 return '1'
             return self.algebra.pretty_blade + ''.join(self.algebra.pretty_digits[num] for num in blade[1:])
 
+        canon_sorted_vals = {print_key(blade): val for blade, val in self._canonical_terms().items()}
+        str_repr = ' + '.join(
+            [f'{print_value(val)} {blade}' if blade != '1' else f'{print_value(val)}'
+             for blade, val in canon_sorted_vals.items() if (val.any() if hasattr(val, 'any') else val)]
+        )
+        return str_repr or '0'
+
+    def _canonical_terms(self):
+        """ Map the canonical name of each blade of this multivector to its coefficient. """
+        layout = self.type_layout
         if layout:
             self_dict = dict(self.items())
             keysvals = [(k, self_dict[k] if v is ... else v)
@@ -535,14 +545,21 @@ class MultiVector(metaclass=MultiVectorType):
                         if v is not ... or k in self_dict]
         else:
             keysvals = list(self.items())
+        return {self.algebra.bin2canon[key]: val for key, val in keysvals}
 
-        canon_sorted_vals = {print_key(self.algebra.bin2canon[key]): val
-                             for key, val in keysvals}
-        str_repr = ' + '.join(
-            [f'{print_value(val)} {blade}' if blade != '1' else f'{print_value(val)}'
-             for blade, val in canon_sorted_vals.items() if (val.any() if hasattr(val, 'any') else val)]
-        )
-        return str_repr or '0'
+    def _repr_latex_(self):
+        """ LaTeX representation used by IPython/Jupyter, or None if not all coefficients are scalars. """
+        terms = []
+        for blade, val in self._canonical_terms().items():
+            # Sympy cannot multiply a bool with the blade, and a nan would absorb it.
+            if not isinstance(val, (sp.Expr, Number)) or isinstance(val, bool) or str(val) == 'nan':
+                return None
+            if isinstance(val, float):
+                val = float(f'{val:.3}')
+            if val:
+                # Noncommutative, so that sympy prints the blade after its coefficient.
+                terms.append(val if blade == 'e' else val * sp.Symbol(f'{self.algebra.pretty_blade}_{{{blade[1:]}}}', commutative=False))
+        return rf"$\displaystyle {sp.latex(sp.Add(*terms, evaluate=False), order='none')}$"
 
     def _repr_pretty_(self, p, cycle):
         if cycle:
