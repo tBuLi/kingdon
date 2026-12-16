@@ -632,14 +632,9 @@ class MultiVector(metaclass=MultiVectorType):
         return bool(self._keys) or any(v != ... and v for v in self.type_layout.values())
 
     def __float__(self):
-        """
-        The scalar coefficient as a :class:`float`, e.g. :code:`float(alg.scalar(e=2))` is :code:`2.0`.
-        The coefficients of other blades, including the fixed values of a type, have to be zero,
-        otherwise a :class:`TypeError` is raised.
-        """
-        if any(grade != 0 for grade in self.grades) and self != self.grade(0):
-            raise TypeError(f'Only a scalar can be converted to float, but this {self.__class__.__name__} '
-                            'has non-zero coefficients outside of grade 0.')
+        """ The scalar coefficient as a float. Raises a :class:`TypeError` if any other coefficient is non-zero. """
+        if any(self.grades) and self != self.grade(0):
+            raise TypeError('Only a scalar multivector can be converted to float.')
         return float(self.e)
 
     @cached_property
