@@ -7,7 +7,7 @@ Unreleased
 
 **Features**
 
-* Multivectors with scalar coefficients (e.g. sympy expressions) now have a ``_repr_latex_`` method, so they are typeset with LaTeX in Jupyter and IPython. Multivectors with array coefficients keep the plain text representation (#183).
+* Multivectors with scalar coefficients, symbolic or numeric, are now typeset with LaTeX in Jupyter and IPython (#183).
 
 **Bugfixes**
 

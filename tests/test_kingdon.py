@@ -1181,24 +1181,21 @@ def test_nested_algebra_print():
     assert str(x ** 2) == "((x**2) + (2*x) 𝐞₀) + ((2*x) + 2 𝐞₀) 𝒇₀"
 
 def test_repr_latex_symbolic(vga3d):
-    x = vga3d.vector(name='x')
-    assert x._repr_latex_() == (
-        r'$\displaystyle x_{1} e_{1} + x_{2} e_{2} + x_{3} e_{3}$'
-    )
-    a = Symbol('a')
-    y = vga3d.multivector(e=a + 1, e12=sin(a) / 2)
-    assert y._repr_latex_() == (
-        r'$\displaystyle \left(a + 1\right) + \frac{\sin{\left(a \right)}}{2} e_{12}$'
-    )
+    a, b = Symbol('a'), Symbol('b')
+    x = vga3d.multivector(e=a, e1=-b, e12=a + b)
+    assert x._repr_latex_() == r'$\displaystyle a - b 𝐞_{1} + \left(a + b\right) 𝐞_{12}$'
 
 def test_repr_latex_numeric_and_zero(vga3d):
-    assert vga3d.vector(e1=1, e2=2.5)._repr_latex_() == r'$\displaystyle 1 e_{1} + 2.5 e_{2}$'
+    assert vga3d.vector([1, -2.5, 1 / 3])._repr_latex_() == r'$\displaystyle 𝐞_{1} - 2.5 𝐞_{2} + 0.333 𝐞_{3}$'
+    assert vga3d.vector(np.array([2, 0, -1]))._repr_latex_() == r'$\displaystyle 2 𝐞_{1} - 𝐞_{3}$'
     assert vga3d.multivector()._repr_latex_() == r'$\displaystyle 0$'
 
-def test_repr_latex_array_coefficients_fall_back(vga3d):
-    v = vga3d.vector(e1=np.ones(2), e2=np.zeros(2))
-    assert v._repr_latex_() is None
-    assert str(v)
+def test_repr_latex_pretty_blade():
+    assert Algebra(2, pretty_blade='f').vector([1, 2])._repr_latex_() == r'$\displaystyle f_{1} + 2 f_{2}$'
+
+@pytest.mark.parametrize('coefficient', [np.ones(2), True, float('nan')])
+def test_repr_latex_falls_back_to_text(vga3d, coefficient):
+    assert vga3d.vector(e1=coefficient, e2=1)._repr_latex_() is None
 
 def test_free_symbols(vga3d):
     X = vga3d.multivector()

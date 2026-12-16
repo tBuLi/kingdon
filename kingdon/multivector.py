@@ -548,28 +548,18 @@ class MultiVector(metaclass=MultiVectorType):
         return {self.algebra.bin2canon[key]: val for key, val in keysvals}
 
     def _repr_latex_(self):
-        """
-        LaTeX representation used by IPython/Jupyter. Only available when all coefficients are
-        scalars (e.g. sympy expressions, ints or floats); otherwise ``None`` is returned so that
-        the plain text representation is displayed.
-        """
+        """ LaTeX representation used by IPython/Jupyter, or None if not all coefficients are scalars. """
         terms = []
         for blade, val in self._canonical_terms().items():
-            if isinstance(val, sp.Expr):
-                latex_val = sp.latex(val)
-                if isinstance(val, sp.Add):
-                    latex_val = rf'\left({latex_val}\right)'
-            elif isinstance(val, (int, float)) and not isinstance(val, bool):
-                latex_val = sp.latex(sp.sympify(val))
-            else:
+            # Sympy cannot multiply a bool with the blade, and a nan would absorb it.
+            if not isinstance(val, (sp.Expr, Number)) or isinstance(val, bool) or str(val) == 'nan':
                 return None
-            if not val:
-                continue
-            if blade == 'e':
-                terms.append(latex_val)
-            else:
-                terms.append(f'{latex_val} e_{{{blade[1:]}}}')
-        return r'$\displaystyle ' + (' + '.join(terms) or '0') + '$'
+            if isinstance(val, float):
+                val = float(f'{val:.3}')
+            if val:
+                # Noncommutative, so that sympy prints the blade after its coefficient.
+                terms.append(val if blade == 'e' else val * sp.Symbol(f'{self.algebra.pretty_blade}_{{{blade[1:]}}}', commutative=False))
+        return rf"$\displaystyle {sp.latex(sp.Add(*terms, evaluate=False), order='none')}$"
 
     def _repr_pretty_(self, p, cycle):
         if cycle:
