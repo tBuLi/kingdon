@@ -411,5 +411,7 @@ Register a new one with one partial derivative per argument, and its implementat
     >>> tanh = alg.elementary('tanh', lambda x: 1 - alg.elementary.tanh(x) ** 2)
     >>> alg.namespace['tanh'] = np.tanh
 
-To provide your own implementation of an existing function, overwrite it in :code:`alg.namespace`.
+Pass an array library directly with :code:`Algebra(3, namespace=np)` or override individual functions with a dictionary such as :code:`Algebra(3, namespace={'cos': np.cos})`.
+Both forms keep Kingdon's defaults for missing names.
+You can also overwrite an implementation in :code:`alg.namespace` before generating code.
 :meth:`~kingdon.multivector.MultiVector.exp` uses :func:`~kingdon.elementary_function.stumpff` and :meth:`~kingdon.multivector.MultiVector.log` uses :func:`~kingdon.elementary_function.atan2c`.
