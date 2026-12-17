@@ -249,6 +249,17 @@ def test_asmvtype_incompatible(pga3d, source_type, target_type):
         source.asmvtype(target_type)
 
 
+@pytest.mark.parametrize("source", [
+    lambda alg: alg.direction([1, 2, 3]),
+    lambda alg: alg.direction(e032=1),
+    lambda alg: alg.trivector(e032=1, e123=1),
+])
+def test_asmvtype_requires_the_source_to_fix_the_point_weight(pga3d, source):
+    mv = source(pga3d)
+    with pytest.raises(TypeError):
+        mv.asmvtype(Point)
+
+
 @pytest.mark.parametrize(
     "source_type, target_type, target_grades, expected_keys, expected_fixed",
     [

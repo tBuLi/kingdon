@@ -714,13 +714,22 @@ class MultiVector(metaclass=MultiVectorType):
         return self.fromkeysvalues(self.algebra, keys=keys, values=values)
 
     def asmvtype(self, MVType=None):
-        """ Cast to a specific multivector type. If no type is provided, use the algebra's own. """
+        """
+        Cast to `MVType`, defaulting to the algebra's multivector type.
+        The source layout must already fix each fixed component of
+        `MVType` to the same value.
+        """
         MVType = MVType or self.algebra.mvtype
         if type(self) == MVType:
             return self
-        if (layout := self.type_layout) and layout != self.algebra._type_layouts.get(MVType):  # Types with the same layout hold the same values.
+        target = self.algebra._type_layouts.get(MVType, {})
+        layout = self.type_layout
+        for key, value in target.items():
+            if value is not ... and layout.get(key) != value:
+                raise TypeError(f'{type(self).__name__} does not fix {self.algebra.bin2canon[key]} to {value} as required by {MVType.__name__}.')
+        if layout and layout != target:
             # Sort the layout to canonical order, since a layout may be in whatever order its type likes.
-            layout = {k: layout[k] for k in self.algebra.canon2bin.values() if k in layout}
+            layout = {k: layout[k] for k in self.algebra.canon2bin.values() if k in layout and target.get(k, ...) is ...}
             keysvalues = tuple((k, v if v != ... else getattr(self, self.algebra.bin2canon[k]))
                                for k, v in layout.items() if k in self.keys() or v != ...)
             keys, values = zip(*keysvalues) if keysvalues else ((), [])
