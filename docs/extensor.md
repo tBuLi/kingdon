@@ -89,7 +89,9 @@ For a type with a fixed component, multilinear therefore means multilinear in ho
 ### Kernel of an extensor
 ``f.kernel`` holds the coefficient of the extensor for every combination of input basis blades.
 It is computed the first time you access it, and covers every blade of each input type, not just the keys of a particular instance.
-An input axis includes the fixed components of its type, and a term without a coefficient of some input belongs to the fixed component of that input.
+An input axis includes the fixed components of its type, and a term without a coefficient of some input belongs to the first nonzero fixed component of that input.
+Evaluating the kernel must reproduce the whole output, including its fixed components.
+For example, adding the origin to a direction gives a normalized point, but the direction has no fixed component to supply the point's weight. This geometric function has no kernel.
 If ``f`` is not an extensor, ``f.kernel`` raises ``TypeError``. So ``a * b + c`` has no kernel.
 It is a multivector of the output type, with one axis per input:
 

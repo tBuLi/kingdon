@@ -41,7 +41,7 @@ from sympy.utilities.iterables import flatten
 from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass, _rp_var_name,
                              compile_symbolic_pass, do_compile, do_symbolic_pass,
                              kernel_entries, open_output_index, resolve_layout)
-from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector, stack
+from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector
 from kingdon.polynomial import RationalPolynomial, extract_coefficients
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
@@ -121,7 +121,9 @@ def _shaped_symbols(algebra, name, hint, keys, symbolcls):
         return [symbols(f'{prefix}_{i}', axes[1:]) for i in range(axes[0])]
 
     values = [symbols(name + algebra.bin2canon[key][1:], hint) for key in keys]
-    return hint.mvtype.fromkeysvalues(algebra, keys, values, raw=True)
+    mv = hint.mvtype.fromkeysvalues(algebra, keys, values, raw=True)
+    mv.issymbolic = True  # The symbols are nested in lists, out of sight of the coefficient check.
+    return mv
 
 
 def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]]], shapes_in: tuple[tuple[int]], symbolcls) -> tuple[MultiVector]:
@@ -132,9 +134,7 @@ def _symbolic_mvs(operator: OperatorDict, types_in: tuple[tuple[type, tuple[int]
         lengths = _unrolled_shape(hint, shape)
         if not lengths:
             return mvtype.fromname(algebra, name, keys, symbolcls=symbolcls, full_layout=False)
-        if len(lengths) > 1 or lengths[0] == 0:
-            return _shaped_symbols(algebra, name, mvtype[lengths], keys, symbolcls)
-        return stack([mvtype.fromname(algebra, f'{name}_{k}', keys, symbolcls=symbolcls, full_layout=False) for k in range(lengths[0])])
+        return _shaped_symbols(algebra, name, mvtype[lengths], keys, symbolcls)
 
     return tuple(symbolic_mv(name, hint, mvtype, keys, shape) for (name, hint), (mvtype, keys), shape in zip(operator.codegen_input_types.items(), types_in, shapes_in))
 
@@ -341,8 +341,14 @@ def _factor_code(operator, types, shapes, positions):
         inputs = [t for i, t in enumerate(types) if i not in positions]
         axes = [{symbol: _layout_keys(algebra, mvtype).index(key) for symbol, key in zip(names, keys)}
                 for names, (mvtype, keys) in zip(symbols, inputs)]
-        fixed = [next(((i, v) for i, v in enumerate(algebra._type_layouts.get(mvtype, {}).values()) if v != ...), None)
-                 for mvtype, _ in inputs]
+        def fixed_component(mvtype):
+            layout = algebra._type_layouts.get(mvtype, {})
+            return next(((i, v) for i, v in enumerate(layout.values()) if v is not ... and v), None)
+
+        fixed = [fixed_component(mvtype) for mvtype, _ in inputs]
+        # A nonzero fixed output needs a homogeneous coordinate in every input.
+        if None in fixed and fixed_component(source.mvtype):
+            return None
         return kernel_entries(exprs, [_rp_var_name(v) for v in flatten(k.values())], axes, fixed)
 
     options = _codegen_options(operator)
@@ -753,7 +759,7 @@ def _compose(f: GeometricFunction, args, sum_shares=True) -> GeometricFunction:
 
     @_cached_geometric_function(f, key, template, hints, tuple(arguments))
     def composition(*mvs):
-        return apply(mvs, lambda op, args: op.codegen(*args))
+        return apply(mvs, lambda op, args: op.codegen(*args).asmvtype())
 
     return composition
 
