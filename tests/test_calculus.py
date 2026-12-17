@@ -369,14 +369,39 @@ def test_torus_knot_velocity_is_directional_derivative(symbolic):
     assert same((dt * knot)(t), knot_velocity)
 
 
+@pytest.mark.parametrize("namespace, cos", [({}, np.cos), (np, np.cos), ({'cos': np.sin}, np.sin)])
+def test_namespace_overrides_only_supplied_functions(namespace, cos):
+    alg = Algebra(1, namespace=namespace)
+
+    @alg.geometric_function(symbolic=True)
+    def f(x: Scalar):
+        return alg.scalar([alg.elementary.cos(x.e) + alg.elementary.sin(x.e)])
+
+    assert np.isclose(f(0.5).e, cos(0.5) + np.sin(0.5))
+
+
+def test_array_namespace_keeps_kingdon_functions():
+    alg = Algebra(2, namespace=np)
+    assert alg.namespace['cos'] is np.cos
+    assert alg.namespace['linalg'] is np.linalg
+
+    @alg.geometric_function(symbolic=True)
+    def rotor(b: Bivector):
+        return b.exp()
+
+    b = alg.bivector(e12=0.5)
+    assert same(rotor(b), b.exp())
+
+
 def test_elementary_function_needs_an_implementation():
-    alg = Algebra(3, namespace={})
+    alg = Algebra(3)
+    alg.elementary('tanh')
 
     @alg.geometric_function(symbolic=True)
     def f(x: Vector):
-        return alg.scalar([alg.elementary.cos((x | alg.blades.e1).e)])
+        return alg.scalar([alg.elementary.tanh((x | alg.blades.e1).e)])
 
-    with pytest.raises(NameError, match='cos'):
+    with pytest.raises(NameError, match='tanh'):
         f(alg.vector([1, 0, 0]))
 
 

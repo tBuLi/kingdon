@@ -7,7 +7,7 @@ from functools import partial, reduce, cached_property
 from collections import ChainMap, Counter
 from dataclasses import dataclass, field, fields, InitVar
 from collections.abc import Mapping, Callable
-from types import new_class
+from types import ModuleType, new_class
 import warnings
 
 import sympy
@@ -93,8 +93,9 @@ class Algebra:
         :class:`~kingdon.polynomial.RationalPolynomial` class.
     :param lambdifier: The function that turns the symbolic expressions of an operation into a python function.
         Defaults to :func:`~kingdon.codegen.lambdify`; provide your own to take over code generation entirely.
-    :param namespace: The namespace the generated code runs in, providing the implementations of the
-        :ref:`elementary functions <geom_funcs:Elementary functions>`.
+    :param namespace: An array library or a mapping of names to runtime
+        implementations of :ref:`elementary functions <geom_funcs:Elementary functions>`.
+        Supplied names override Kingdon's defaults.
     :param simp_func: This function is applied as a filter function to every multivector coefficient.
     :param pretty_blade: character to use for basis blades when pretty printing to string. Default is 𝐞.
     :param large: if true this is considered a large algebra. This means various cashing options are removed to save
@@ -146,7 +147,7 @@ class Algebra:
     outercos: GeometricFunction = operation_field(metadata={'codegen': ops.outercos})
     outertan: GeometricFunction = operation_field(metadata={'codegen': ops.outertan})
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
-    namespace: dict = field(default=None, repr=False, compare=False)  # The namespace of generated code, see __post_init__.
+    namespace: Mapping | ModuleType | None = field(default=None, repr=False, compare=False)
     elementary: ElementaryFunctions = field(init=False, repr=False, compare=False)  # The elementary functions for use inside geometric functions, see __post_init__.
     # The names generated code sees when it runs on coefficients, and during the symbolic pass of another geometric function, see :meth:`_define`.
     _runtime_names: ChainMap = field(init=False, repr=False, compare=False)
@@ -193,8 +194,10 @@ class Algebra:
             warnings.warn("The graded argument has been renamed to full_layout.", FutureWarning, stacklevel=2)
             self.full_layout = graded
 
-        if self.namespace is None:
-            self.namespace = dict(NAMESPACE)
+        overrides = self.namespace
+        if overrides is not None and not isinstance(overrides, Mapping):
+            overrides = {name: value for name, value in vars(overrides).items() if not name.startswith('_')}
+        self.namespace = {**NAMESPACE, **(overrides or {})}
         self.elementary = ElementaryFunctions(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
         self._runtime_names, self._codegen_names = ChainMap({}, self.namespace), ChainMap({}, self.elementary)
         if self.lambdifier is None:
