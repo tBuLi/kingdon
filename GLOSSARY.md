@@ -59,7 +59,7 @@ When generated code runs on RationalPolynomials, as in the symbolic pass of anot
 _Avoid_: symbolic, which SymPy coefficients also are
 
 **Extensor**:
-A geometric function that is linear in each argument while the others are held fixed. `a * b` is an extensor, while `a + b` is linear but not an extensor. A fixed component counts as the one factor of its argument, so for a type that has one this means linear in homogeneous coordinates.
+A **geometric function** that is linear in each argument while the others are held fixed, including in every **fixed component** of its output. A **fixed component** can supply the factor for its argument, so linearity is in homogeneous coordinates. For example, `a * b` is an extensor, while `a + b` is linear but not an extensor.
 _Avoid_: multilinear map
 
 **Open argument**:
@@ -97,10 +97,13 @@ A geometric function formed by applying a binary operator or another geometric f
 A geometric function whose output is that of another raised to a power, so `f ** 2` is `f(x) ** 2`.
 
 **Matrix power**:
-A geometric function composed with itself `n` times. For an extensor, its kernel is the `n`th power of the original's kernel as a matrix.
+A geometric function composed with itself `n` times. For an **extensor** with identical input and output layouts and no **fixed components**, its kernel is the `n`th power of the original's kernel as a matrix.
+
+**Solution of an extensor equation**:
+For an **extensor** `f` with one **open argument**, the solution of `f(x) = b` is the multivector `x` of its declared input type. For an **extensor** `g` on the right, the solution is a **geometric function** `h` with the open arguments of `g` such that `f(h(...)) = g(...)`.
 
 **Kernel**:
-The coefficients of an extensor on the basis blades of its inputs, as a multivector with one extra axis per input. It is not the null space. Called with input types it gives its extensor, and called with multivectors it contracts them with its axes.
+The coefficients of an **extensor** as a multivector of its output type, with one axis per input spanning its full **layout**, including **fixed components**. The kernel stores only **free components** of the output, but calling it with multivectors must reproduce the entire output of the extensor, including its **fixed components**. Called with input types it gives its extensor.
 _Avoid_: matrix, null space
 
 **Evaluation extensor**:
