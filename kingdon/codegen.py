@@ -249,6 +249,7 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
         res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
+        res = res.asmvtype()
         res_layout = _symbolic_layout(res)
         # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
         unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)

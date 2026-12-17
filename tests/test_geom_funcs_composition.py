@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import sympy
 
-from kingdon import Algebra, Bivector, MultiVector, Point, Vector
+from kingdon import Algebra, Bivector, Direction, MultiVector, Point, Vector
 from kingdon.linalg import matrix_power
 
 from .geom_funcs_helpers import fails_loudly, isextensor, same, sample
@@ -202,7 +202,21 @@ def test_composition_keeps_fixed_components():
 
     p = sample(alg.point)
     assert same(ident(ident)(p), ident(ident(p)))
+    assert same(ident.kernel(p), p)
     assert same(matrix_power(ident, 2)(p), p)
+
+
+def test_composition_passes_the_fixed_weight_of_an_intermediate_point():
+    alg = Algebra.fromname('3DPGA')
+    origin = alg.point([0., 0., 0.])
+
+    @alg.geometric_function
+    def position(d: Direction):
+        return d + origin
+
+    translate = alg.sw(sample(alg.translation), Point)
+    d = sample(alg.direction)
+    assert same(translate(position)(d), translate(position(d)))
 
 
 def test_composition_prints_the_outer_geom_func_around_the_inner_one(alg, h):

@@ -7,7 +7,7 @@ Input axes follow the layout of the input type, fixed components included, while
 import numpy as np
 import pytest
 
-from kingdon import Algebra, Bireflection, Bivector, MultiVector, Point, Vector
+from kingdon import Algebra, Bireflection, Bivector, Direction, MultiVector, Point, Vector
 
 from . import test_array
 from .geom_funcs_helpers import fails_loudly, isextensor, same, sample
@@ -197,6 +197,28 @@ def test_kernel_output_axis_covers_only_free_components(pga3d):
     assert k.values().shape == (3, 4)
     assert np.allclose(k.values() @ coefficients(p, p.type_layout), coefficients(T >> p, k.keys()))
     assert same(M(p), T >> p)
+    assert same(k(p), M(p))
+
+
+def test_fixed_output_needs_a_fixed_component_in_every_input(pga3d):
+    origin = pga3d.point([0., 0., 0.])
+
+    @pga3d.geometric_function
+    def position(d: Direction):
+        return d + origin
+
+    assert not isextensor(position)
+
+
+def test_point_offset_kernel_reproduces_the_direction(pga3d):
+    origin = pga3d.point([0., 0., 0.])
+
+    @pga3d.geometric_function
+    def offset(p: Point):
+        return p - origin
+
+    p = sample(pga3d.point)
+    assert same(offset.kernel(p), offset(p))
 
 
 def test_kernel_of_a_geom_func_that_is_not_an_extensor_raises_type_error(alg):
