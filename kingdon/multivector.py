@@ -94,6 +94,9 @@ class MultiVector(metaclass=MultiVectorType):
     _values: list = field(default_factory=list)
     _keys: tuple[int] = field(default_factory=tuple)
 
+    # Keep SymPy's implicit coercion from routing multivector arithmetic through float().
+    __sympy__: ClassVar[bool] = False
+
     # Make MultiVector "primary" operand in operations involving ndarray.
     # (forces reflected (swapped) operands operations, like __radd__)
     __array_priority__: ClassVar[int] = 1
@@ -651,6 +654,12 @@ class MultiVector(metaclass=MultiVectorType):
 
     def __bool__(self):
         return bool(self._keys) or any(v != ... and v for v in self.type_layout.values())
+
+    def __float__(self):
+        """ The scalar coefficient as a float. Raises a :class:`TypeError` if any other coefficient is non-zero. """
+        if any(self.grades) and self != self.grade(0):
+            raise TypeError('Only a scalar multivector can be converted to float.')
+        return float(self.e)
 
     @cached_property
     def free_symbols(self) -> set:

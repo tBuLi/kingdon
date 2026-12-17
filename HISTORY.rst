@@ -8,6 +8,7 @@ Unreleased
 **Features**
 
 * Multivectors with scalar coefficients, symbolic or numeric, are now typeset with LaTeX in Jupyter and IPython (#183).
+* ``float(x)`` converts a multivector that is a scalar to a python ``float`` (#174).
 
 **Bugfixes**
 

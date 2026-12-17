@@ -143,6 +143,12 @@ def test_pss_coefficient(ga101, pga3d):
     assert pga3d.multivector(e0123=5, e1=1).pss == 5
     assert pga3d.multivector(e1023=5).pss == -5
 
+def test_float(ga101):
+    assert float(ga101.scalar(e=2)) == 2.0
+    assert float(ga101.multivector(e=2.5, e1=0, e12=0)) == 2.5
+    with pytest.raises(TypeError):
+        float(ga101.multivector(e=2, e12=3))
+
 def test_gp_symbolic(vga2d):
     u = vga2d.vector(name='u')
     u1, u2 = u.e1, u.e2
