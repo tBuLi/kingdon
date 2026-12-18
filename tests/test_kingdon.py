@@ -1454,3 +1454,17 @@ def test_div_full_layout_5d():
     s = no + x + 0.5 * x * x * ni - 0.5 * ni
     assert s.grades == (1, 3)
     assert s / (-ni.lc(s)) == s
+
+
+def test_sum_starts_from_zero():
+    """Built-in sum starts from 0; adding zero must not add a scalar component (#186)."""
+    alg = Algebra(2, 0, 1)
+    e0, e1, e2 = alg.blades.e0, alg.blades.e1, alg.blades.e2
+    a = (e0 + sum([e1 * 1, e2 * 1])).dual()
+    b = (e0 + sum([e1 * 2, e2 * 0.5])).dual()
+    assert (0 + e1).keys() == e1.keys()
+    assert a.grades == (2,)
+    n = e0 ^ (a & b).normalized()
+    T = (0.5 * n).exp()
+    assert T.grades == (0, 2)
+    assert np.allclose(T.sw(a).values(), (T * a * ~T).values())
