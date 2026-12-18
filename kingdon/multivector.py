@@ -483,6 +483,12 @@ class MultiVector(metaclass=MultiVectorType):
 
     def add(self, other):
         """ Sum: :code:`x + y`. """
+        if not isinstance(other, MultiVector):
+            try:
+                if bool(other == 0):
+                    return self
+            except (TypeError, ValueError):
+                pass
         return self.algebra.add(self, other)
 
     __radd__ = __add__ = add
