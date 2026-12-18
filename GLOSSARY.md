@@ -19,7 +19,7 @@ An `Algebra` argument through which a user can inject specific functionality: `w
 Supporting different coefficient types in multivectors, such as Python numbers, SymPy expressions and NumPy arrays, through the same multivector and geometric function APIs, including currying. This is achieved by making zero assumptions or assertions of what the input coefficients actually are: as long as its a type that supports basic arithmatic, it is a valid coefficient.
 
 **Elementary function**:
-A function such as a cosine, sine or square root, applied to one or more coefficients during a symbolic pass. It may know its first partial derivatives, written in terms of other elementary functions, so geometric functions that use it can still be differentiated. It knows nothing of how it is calculated: the algebra's namespace supplies its runtime implementation under the same name.
+A function of one or more coefficients that returns one or more coefficients, such as a cosine or the solution of a linear system. It may know its derivative in terms of other elementary functions, while the algebra's namespace supplies its **runtime** implementation.
 _Avoid_: transcendental function
 
 ### Multivector types
@@ -100,7 +100,8 @@ A geometric function whose output is that of another raised to a power, so `f **
 A geometric function composed with itself `n` times. For an **extensor** with identical input and output layouts and no **fixed components**, its kernel is the `n`th power of the original's kernel as a matrix.
 
 **Solution of an extensor equation**:
-For an **extensor** `f` with one **open argument**, the solution of `f(x) = b` is the multivector `x` of its declared input type. For an **extensor** `g` on the right, the solution is a **geometric function** `h` with the open arguments of `g` such that `f(h(...)) = g(...)`.
+For an **extensor** `f` with one **open argument**, the solution of `f(x) = b` is the multivector `x` of its declared input type, even when the input and output **layouts** differ. For an **extensor** `g` of any **arity** on the right, the solution is a **geometric function** `h` with the open arguments of `g` such that `f(h(...)) = g(...)`.
+The right-hand side must be convertible to the output type of `f`. The **shapes** of both sides broadcast.
 
 **Kernel**:
 The coefficients of an **extensor** as a multivector of its output type, with one axis per input spanning its full **layout**, including **fixed components**. The kernel stores only **free components** of the output, but calling it with multivectors must reproduce the entire output of the extensor, including its **fixed components**. Called with input types it gives its extensor.
