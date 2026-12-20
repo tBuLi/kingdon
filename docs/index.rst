@@ -81,6 +81,11 @@ Cite as
    :caption: User guide
    :hidden:
 
+   tutorials/g2-quick-start
+   tutorials/g3-algebra-of-space
+   tutorials/euler-angles
+   tutorials/space-time-algebra
+   tutorials/interfacing-other-math-systems
    arrays
    types
    examples/index
