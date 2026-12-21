@@ -3,8 +3,8 @@ Interfacing Other Mathematical Systems
 ======================================
 
 Geometric Algebra is known as a *universal algebra* because it subsumes several other mathematical systems.
-Two algebras commonly used by engineers and scientists are complex numbers and quaternions.
-These algebras can be subsumed as the even subalgebras of 2 and 3 dimensional geometric algebras, respectively.
+Complex numbers and quaternions can be subsumed as the even subalgebras of 2 and 3 dimensional geometric algebras, respectively.
+Split-complex numbers, dual numbers, dual quaternions, Pauli matrices and Dirac spinors fit in the same way.
 This page demonstrates how :code:`kingdon` can be used to incorporate data created with these systems into geometric algebra.
 
 Complex Numbers
@@ -127,109 +127,267 @@ This brings us to the subject of quaternions, which are used to handle rotations
 Quaternions
 -----------
 
-.. note::
-    There is support for quaternions in numpy through the package `quaternion <https://github.com/moble/quaternion>`_.
-
-For some reason people think quaternions (`wiki page <https://en.wikipedia.org/wiki/Quaternion>`_) are mystical or something.
-They are just spinors in a three-dimensional geometric algebra.
-
-We can explicitly label the bivectors :code:`i`, :code:`j`, and :code:`k`.
+`Quaternions <https://en.wikipedia.org/wiki/Quaternion>`_ are the even subalgebra of :math:`\mathbb{R}_3`, i.e. the spinors in three dimensions.
+The units :math:`i, j` and :math:`k` are the three bivectors, with signs chosen such that a quaternion and its spinor describe the same rotation
 
 .. code-block:: python
 
-    >>> i, j, k = e23, e13, e12
+    >>> i, j, k = -e23, e13, -e12
 
-This leads to the commutation relations familiar to quaternion users
-
-.. code-block:: python
-
-    >>> units = {'i': i, 'j': j, 'k': k}
-    >>> names = {str(i): 'i', str(j): 'j', str(k): 'k', str(-i): '-i', str(-j): '-j', str(-k): '-k'}
-    >>> for m in units:
-    ...     for n in units:
-    ...         product = str(units[m] * units[n])
-    ...         print(f'{m}*{n} = {names.get(product, product)}')
-    i*i = -1
-    i*j = k
-    i*k = -j
-    j*i = -k
-    j*j = -1
-    j*k = i
-    k*i = j
-    k*j = -i
-    k*k = -1
-
-Quaternion data could be stored in a variety of ways. Assuming you have the scalar components for the quaternion, all you will need to do is map each component to the correct bivector.
+These satisfy the multiplication table of the quaternions, :math:`i^2=j^2=k^2=ijk=-1`
 
 .. code-block:: python
 
-    >>> def q2S(*q):
-    ...     """ Convert quaternion coefficients to a spinor. """
+    >>> print(i*i, j*j, k*k, i*j*k)
+    -1 -1 -1 -1
+    >>> i*j == k, j*k == i, k*i == j
+    (True, True, True)
+
+To convert a quaternion to a spinor, multiply each coefficient with its bivector. To convert back, read off the coefficients with the same signs.
+
+.. code-block:: python
+
+    >>> def q2S(q):
+    ...     """ Convert quaternion coefficients (w, x, y, z) to a spinor. """
     ...     return q[0] + q[1]*i + q[2]*j + q[3]*k
+    >>> def S2q(S):
+    ...     """ Convert a spinor to quaternion coefficients (w, x, y, z). """
+    ...     return S.e, -S.e23, S.e13, -S.e12
+    >>> q2S((1, 2, 3, 4))
+    1 + -4 𝐞₁₂ + 3 𝐞₁₃ + -2 𝐞₂₃
+    >>> S2q(q2S((1, 2, 3, 4)))
+    (1, 2, 3, 4)
 
-Then all the quaternion computations can be done using GA
+The quaternion product is the geometric product, and quaternion conjugation is reversion
 
 .. code-block:: python
 
-    >>> q1 = q2S(1, 2, 3, 4)
-    >>> q1
-    1 + 4 𝐞₁₂ + 3 𝐞₁₃ + 2 𝐞₂₃
+    >>> S2q(q2S((1, 2, 3, 4)) * q2S((5, 6, 7, 8)))
+    (-60, 12, 30, 24)
+    >>> S2q(~q2S((1, 2, 3, 4)))
+    (1, -2, -3, -4)
 
-This prints the :math:`i, j` and :math:`k` components in reverse order, but whatever,
+See :doc:`euler-angles` for how to rotate vectors with them.
+
+Split-Complex Numbers
+---------------------
+
+`Split-complex numbers <https://en.wikipedia.org/wiki/Split-complex_number>`_, also known as hyperbolic numbers, are written :math:`a+bj` with :math:`j^2=+1`.
+They are the even subalgebra of :math:`\mathbb{R}_{1,1}`, just like the complex numbers are the even subalgebra of :math:`\mathbb{R}_{2}`.
+The only difference is that one of the basis vectors now squares to :math:`-1`, which makes the bivector square to :math:`+1`.
 
 .. code-block:: python
 
-    >>> q1.grade(0)  # 'scalar' part
+    >>> alg = Algebra(1, 1)
+    >>> globals().update(alg.blades)
+    >>> e12 * e12
     1
-    >>> q1.grade(2)  # 'vector' part (more like bivector part!)
-    4 𝐞₁₂ + 3 𝐞₁₃ + 2 𝐞₂₃
+    >>> (3 + 2*e12) * (1 + 4*e12)
+    11 + 14 𝐞₁₂
 
-*Quaternion conjugation* is implemented with reversion
-
-.. code-block:: python
-
-    >>> ~q1
-    1 + -4 𝐞₁₂ + -3 𝐞₁₃ + -2 𝐞₂₃
-
-The norm
+Conjugation is again reversion, and gives the indefinite norm :math:`a^2-b^2`
 
 .. code-block:: python
 
-    >>> abs(q1)
-    5.477225575051661
+    >>> z = 3 + 2*e12
+    >>> (z * ~z).grade(0)
+    5
 
-Taking the :code:`dual()` of the "vector" part actually returns a vector,
-
-.. code-block:: python
-
-    >>> q1.grade(2).dual()
-    2 𝐞₁ + -3 𝐞₂ + 4 𝐞₃
-
-The minus sign appears because :code:`e23, e13, e12` are the duals of :math:`e_1, -e_2, e_3`, which is a left-handed frame.
-
-.. warning::
-    Because of this, :code:`q2S(...) >> v` does not reproduce the standard quaternion rotation of :math:`v` in the right-handed frame :math:`e_1, e_2, e_3`.
-    To import rotation quaternions, use :code:`i, j, k = -e23, e13, -e12` instead, which satisfy the same commutation relations.
-
-The quaternion product is the geometric product
+Where the exponential of :math:`i` yields a rotation, the exponential of :math:`j` yields a hyperbolic rotation, :math:`e^{\varphi j}=\cosh\varphi+j\sinh\varphi`.
+In physics this is a Lorentz boost with rapidity :math:`\varphi`, see :doc:`space-time-algebra`.
 
 .. code-block:: python
 
-    >>> q1 = q2S(1, 2, 3, 4)
-    >>> q2 = q2S(5, 6, 7, 8)
-    >>> q1 * q2
-    -60 + 24 𝐞₁₂ + 30 𝐞₁₃ + 12 𝐞₂₃
+    >>> (0.5 * e12).exp()
+    1.13 + 0.521 𝐞₁₂
 
-If you want to keep using names like :math:`i, j` and :math:`k` to label the planes in 3D space, ok.
-If you think it makes more sense to use the consistent and transparent approach provided by GA, we think you have good taste.
-If we make this switch, the :code:`q2S()` function will be changed to
+Dual Numbers
+------------
+
+`Dual numbers <https://en.wikipedia.org/wiki/Dual_number>`_ are written :math:`a+b\varepsilon` with :math:`\varepsilon^2=0`.
+This is the geometric algebra with a single null basis vector, which :code:`kingdon` calls :math:`e_0`.
 
 .. code-block:: python
 
-    >>> def q2S(*q):
-    ...     """ Convert quaternion coefficients to a spinor. """
-    ...     return q[0] + q[1]*e23 + q[2]*e13 + q[3]*e12
-    >>> q2S(1, 2, 3, 4)
-    1 + 4 𝐞₁₂ + 3 𝐞₁₃ + 2 𝐞₂₃
+    >>> alg = Algebra(0, 0, 1)
+    >>> eps = alg.blades['e0']
+    >>> (3 + 2*eps) * (1 + 4*eps)
+    3 + 14 𝐞₀
 
-*Adapted from the clifford documentation, see* :doc:`credits`.
+Dual numbers are the basis of forward-mode automatic differentiation.
+All higher powers of :math:`\varepsilon` vanish, so the Taylor series of a function stops after the first derivative,
+
+.. math::
+
+    f(x+\varepsilon)=f(x)+f'(x)\,\varepsilon
+
+Evaluating a function at :math:`x+\varepsilon` therefore returns its value and its derivative at once.
+For example, :math:`f(x)=x^3+2x` has the derivative :math:`f'(x)=3x^2+2`, so that :math:`f(2)=12` and :math:`f'(2)=14`
+
+.. code-block:: python
+
+    >>> def f(x):
+    ...     return x**3 + 2*x
+    >>> f(2 + eps)
+    12 + 14 𝐞₀
+
+Dual Quaternions
+----------------
+
+`Dual quaternions <https://en.wikipedia.org/wiki/Dual_quaternion>`_ are used in robotics and computer graphics to describe rigid body motions.
+They are quaternions with dual numbers as coefficients, and form the even subalgebra of 3D projective geometric algebra (PGA), :math:`\mathbb{R}_{3,0,1}`.
+The quaternion units are the bivectors we met before, with the signs that match a right-handed frame, and the dual unit is the pseudoscalar :math:`\varepsilon=-e_{0123}`.
+
+.. code-block:: python
+
+    >>> alg = Algebra.fromname("3DPGA")
+    >>> globals().update(alg.blades)
+    >>> i, j, k, eps = -e23, -e31, -e12, -e0123
+    >>> i*j == k
+    True
+    >>> eps * i == i * eps
+    True
+
+A rotation :math:`r` followed by a translation :math:`t` is described by the dual quaternion :math:`r+\tfrac{1}{2}\varepsilon t r`, where :math:`t=t_x i+t_y j+t_z k`
+
+.. code-block:: python
+
+    >>> def rt2S(r, t):
+    ...     """ Convert a rotation quaternion and a translation quaternion to a spinor. """
+    ...     return r + 0.5 * eps * t * r
+
+As an example, take the rotation by 120° around the diagonal :math:`(1, 1, 1)`, which sends the x-axis to the y-axis, followed by a translation over :math:`(1, 2, 3)`
+
+.. code-block:: python
+
+    >>> r = 0.5 * (1 + i + j + k)
+    >>> t = 1*i + 2*j + 3*k
+    >>> Q = rt2S(r, t)
+    >>> Q
+    0.5 + -1.0 𝐞₀₂ + -0.5 𝐞₀₃ + -0.5 𝐞₁₂ + -0.5 𝐞₃₁ + -0.5 𝐞₂₃ + 1.5 𝐞₀₁₂₃
+
+The point :math:`(1, 0, 0)` is rotated to :math:`(0, 1, 0)`, and then translated to :math:`(1, 3, 3)`. The coefficient of :math:`e_0` is the homogeneous coordinate of the point.
+
+.. code-block:: python
+
+    >>> point = alg.upoint([1, 0, 0]).dual()
+    >>> (Q >> point).undual()
+    1.0 𝐞₁ + 3.0 𝐞₂ + 3.0 𝐞₃ + 1.0 𝐞₀
+
+In PGA the same dual quaternion also transforms lines and planes, with the same :code:`>>`.
+
+Pauli Matrices
+--------------
+
+The `Pauli matrices <https://en.wikipedia.org/wiki/Pauli_matrices>`_ :math:`\sigma_1, \sigma_2, \sigma_3` are a matrix representation of the basis vectors of :math:`\mathbb{R}_3`: they square to the identity, and anticommute.
+The matrix of any other blade is the product of the matrices of its vectors.
+
+.. code-block:: python
+
+    >>> from functools import reduce
+    >>> import numpy as np
+    >>> alg = Algebra(3)
+    >>> globals().update(alg.blades)
+    >>> sigma = {
+    ...     '1': np.array([[0, 1], [1, 0]]),
+    ...     '2': np.array([[0, -1j], [1j, 0]]),
+    ...     '3': np.array([[1, 0], [0, -1]]),
+    ... }
+    >>> pauli = {name: reduce(np.matmul, [sigma[n] for n in name[1:]], np.eye(2)) for name in alg.blades}
+
+A multivector is converted to a matrix by summing over the blades. The other way around, each coefficient is extracted with a trace.
+
+.. code-block:: python
+
+    >>> def mv2pauli(X):
+    ...     """ Convert a multivector to a complex 2x2 matrix. """
+    ...     return sum(getattr(X, name) * M for name, M in pauli.items())
+    >>> def pauli2mv(A):
+    ...     """ Convert a complex 2x2 matrix to a multivector. """
+    ...     return alg.multivector(**{name: np.trace(M.conj().T @ A).real / 2 for name, M in pauli.items()})
+    >>> mv2pauli(1*e1 + 2*e2 + 3*e3)
+    array([[ 3.+0.j,  1.-2.j],
+           [ 1.+2.j, -3.+0.j]])
+    >>> pauli2mv(mv2pauli(1*e1 + 2*e2 + 3*e3)).grade(1)
+    1.0 𝐞₁ + 2.0 𝐞₂ + 3.0 𝐞₃
+
+The matrix product is the geometric product
+
+.. code-block:: python
+
+    >>> a = 1*e1 + 2*e2 + 3*e3
+    >>> b = 4*e1 + 5*e2 + 6*e3
+    >>> np.allclose(mv2pauli(a) @ mv2pauli(b), mv2pauli(a * b))
+    True
+
+The well-known identity :math:`\sigma_1\sigma_2\sigma_3=i` says that the imaginary unit of the Pauli matrices is the pseudoscalar :math:`e_{123}`
+
+.. code-block:: python
+
+    >>> np.allclose(mv2pauli(e123), 1j * np.eye(2))
+    True
+
+.. note::
+    In the space-time algebra :math:`\mathbb{R}_{1,3}`, the :math:`\sigma_k` are instead the bivectors :math:`\gamma_k\gamma_0`, which also square to :math:`+1`.
+    The two views are related by the spacetime split, which maps these bivectors to the vectors of :math:`\mathbb{R}_3`, see :doc:`space-time-algebra`.
+
+Dirac Spinors
+-------------
+
+A `Dirac spinor <https://en.wikipedia.org/wiki/Dirac_spinor>`_ is a column :math:`\psi` of four complex numbers, on which the Dirac matrices :math:`\gamma_\mu` act.
+These matrices represent the basis vectors of the space-time algebra :math:`\mathbb{R}_{1,3}`. In the Dirac representation they are
+
+.. code-block:: python
+
+    >>> alg = Algebra(1, 3, start_index=0)
+    >>> globals().update(alg.blades)
+    >>> gamma = {'0': np.kron(sigma['3'], np.eye(2))}
+    >>> for n in '123':
+    ...     gamma[n] = np.kron(np.array([[0, -1], [1, 0]]), sigma[n])  # lower index
+
+The eight real numbers in :math:`\psi` match the eight blades in the even subalgebra, so a Dirac spinor can be converted to an even multivector :math:`\Psi`.
+We identify :math:`\psi` with the first column of the matrix of :math:`\Psi`. The first columns of the even blades are orthonormal, so the coefficients follow from inner products.
+
+.. code-block:: python
+
+    >>> even = [name for name in alg.blades if len(name) % 2]  # 'e', 'e01', ..., 'e0123'
+    >>> column = {name: reduce(np.matmul, [gamma[n] for n in name[1:]], np.eye(4))[:, 0] for name in even}
+    >>> def dirac2mv(psi):
+    ...     """ Convert a Dirac spinor to an even multivector. """
+    ...     return alg.multivector(**{name: np.vdot(c, psi).real for name, c in column.items()})
+    >>> def mv2dirac(Psi):
+    ...     """ Convert an even multivector to a Dirac spinor. """
+    ...     return sum(getattr(Psi, name) * c for name, c in column.items())
+    >>> psi = np.array([1+2j, 3+4j, 5+6j, 7+8j])
+    >>> Psi = dirac2mv(psi)
+    >>> Psi
+    1.0 + -7.0 𝐞₀₁ + -8.0 𝐞₀₂ + -5.0 𝐞₀₃ + -2.0 𝐞₁₂ + -3.0 𝐞₁₃ + -4.0 𝐞₂₃ + 6.0 𝐞₀₁₂₃
+    >>> np.allclose(mv2dirac(Psi), psi)
+    True
+
+The product :math:`\gamma_\mu\psi` becomes :math:`e_\mu\Psi e_0`, where the :math:`e_0` on the right keeps the result even. Multiplication by :math:`i` becomes multiplication by :math:`e_{21}` from the right
+
+.. code-block:: python
+
+    >>> np.allclose(mv2dirac(e1 * Psi * e0), gamma['1'] @ psi)
+    True
+    >>> np.allclose(mv2dirac(Psi * e2 * e1), 1j * psi)
+    True
+
+The Dirac current :math:`J^\mu=\bar\psi\gamma^\mu\psi` is the time direction :math:`e_0`, transformed by the spinor
+
+.. code-block:: python
+
+    >>> J = (Psi * e0 * ~Psi).grade(1)
+    >>> J
+    2.04e+02 𝐞₀ + 1.24e+02 𝐞₁ + -8.0 𝐞₂ + -72.0 𝐞₃
+
+which agrees with the matrix calculation
+
+.. code-block:: python
+
+    >>> upper = [gamma['0'], -gamma['1'], -gamma['2'], -gamma['3']]  # raise the index
+    >>> [float((psi.conj() @ gamma['0'] @ g @ psi).real) for g in upper]
+    [204.0, 124.0, -8.0, -72.0]
+
+*The sections on complex numbers and quaternions are adapted from the clifford documentation, see* :doc:`credits`.

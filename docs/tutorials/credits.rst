@@ -6,7 +6,7 @@ Tutorial Credits
 
 This page covers :doc:`g2-quick-start`, :doc:`g3-algebra-of-space`, :doc:`euler-angles`, :doc:`space-time-algebra` and :doc:`interfacing-other-math-systems`.
 
-These tutorials, including their figures except for the animation of the Euler angles (which is credited on its page), are adapted from the documentation of
+These tutorials, except for the animation of the Euler angles (which is credited on its page) and the sections of :doc:`interfacing-other-math-systems` other than complex numbers and quaternions, are adapted, including their figures, from the documentation of
 `clifford <https://clifford.readthedocs.io/>`_, which is distributed under the following license:
 
 .. code-block:: text

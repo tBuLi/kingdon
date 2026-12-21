@@ -1,6 +1,8 @@
-===========================================================
-Rotations in Space: Euler Angles, Matrices, and Quaternions
-===========================================================
+==================
+Rotations in Space
+==================
+
+.. rubric:: Euler Angles, Matrices, and Quaternions
 
 This page demonstrates how to use :code:`kingdon` to implement rotations in three dimensions using Euler angles, rotation matrices and quaternions.
 All of these forms are derived from the more general rotor form, which is provided by GA.
