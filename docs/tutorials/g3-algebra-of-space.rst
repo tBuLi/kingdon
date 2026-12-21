@@ -98,6 +98,7 @@ Python's operator precedence makes the outer product evaluate after addition. Th
 The same holds for the inner product :code:`|`, the regressive product :code:`&` and the conjugation :code:`>>`.
 
 The inner product of a scalar and a multivector is the same as their geometric product. This is a matter of convention, and other libraries may return 0 instead.
+We choose this convention because the inner product of blades of grade :math:`r` and :math:`s` is then always the grade :math:`|r - s|` part of their geometric product, without an exception for scalars.
 
 .. code-block:: python
 
