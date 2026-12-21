@@ -52,7 +52,7 @@ The plane corresponding to this axis is found by multiplying :math:`e_1^{'}` wit
 
     I R_{\phi} e_1 \tilde{R_{\phi}} = R_{\phi} e_{23} \tilde{R_{\phi}}
 
-where we have made use of the fact that the pseudoscalar commutes in G3. Using this result, the second rotation by angle :math:`\theta` about the :math:`e_1^{'}`-axis is then
+where we have made use of the fact that the pseudoscalar commutes in :math:`\mathbb{R}_3`. Using this result, the second rotation by angle :math:`\theta` about the :math:`e_1^{'}`-axis is then
 
 .. math::
 

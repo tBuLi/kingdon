@@ -1,5 +1,5 @@
 =========================
-The Algebra Of Space (G3)
+The Algebra Of Space (ℝ₃)
 =========================
 
 On this page, we give a more detailed look at how to use :code:`kingdon`, using the algebra of three-dimensional space as a context.
@@ -7,7 +7,7 @@ On this page, we give a more detailed look at how to use :code:`kingdon`, using 
 Setup
 -----
 
-First, we import :class:`~kingdon.algebra.Algebra` and instantiate a three-dimensional geometric algebra.
+First, we import :class:`~kingdon.algebra.Algebra` and instantiate the three-dimensional geometric algebra :math:`\mathbb{R}_3`.
 
 .. code-block:: python
 
@@ -31,7 +31,7 @@ the basis consists of scalars, three vectors, three bivectors, and a trivector.
     \underbrace{\;e_{123}\;}_{\text{trivector}}
     \;\}
 
-The :code:`Algebra` holds the information and functions related to this instance of G3, and :code:`alg.blades`
+The :code:`Algebra` holds the information and functions related to this instance of :math:`\mathbb{R}_3`, and :code:`alg.blades`
 is a dictionary which contains the basis blades, indexed by their string representations,
 
 .. code-block:: python
@@ -223,7 +223,7 @@ The dual of a multivector :math:`A` can be defined as
 
     AI^{-1}
 
-where :math:`I` is the pseudoscalar for the GA. In G3, the dual of a vector is a bivector,
+where :math:`I` is the pseudoscalar for the GA. In :math:`\mathbb{R}_3`, the dual of a vector is a bivector,
 
 .. code-block:: python
 

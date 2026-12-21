@@ -6,16 +6,16 @@ Intro
 -----
 
 This page demonstrates how to use :code:`kingdon` to work with Space Time Algebra.
-The Pauli algebra of space :math:`\mathbb{P}`, and Dirac algebra of space-time :math:`\mathbb{D}`, are related using the *spacetime split*.
-The split is implemented by a small function which maps the even blades in :math:`\mathbb{D}` to the blades in :math:`\mathbb{P}`.
+The Pauli algebra of space :math:`\mathbb{R}_3`, and Dirac algebra of space-time :math:`\mathbb{R}_{1,3}`, are related using the *spacetime split*.
+The split is implemented by a small function which maps the even blades in :math:`\mathbb{R}_{1,3}` to the blades in :math:`\mathbb{R}_3`.
 This *split* allows a spacetime bivector :math:`F` to be broken up into relative electric and magnetic fields in space.
-Lorentz transformations are implemented as rotations in :math:`\mathbb{D}`, and the effects on the relative fields are computed with the split.
+Lorentz transformations are implemented as rotations in :math:`\mathbb{R}_{1,3}`, and the effects on the relative fields are computed with the split.
 
 Setup
 -----
 
 First we import :code:`kingdon`, and instantiate the two algebras.
-The blades of both algebras are called :math:`e`, so we name the basis vectors of :math:`\mathbb{D}` with a :math:`d`, and those of :math:`\mathbb{P}` with a :math:`p`.
+The blades of both algebras are called :math:`e`, so we name the basis vectors of :math:`\mathbb{R}_{1,3}` with a :math:`d`, and those of :math:`\mathbb{R}_3` with a :math:`p`.
 Although unconventional, it is easier to read and to translate into code.
 
 .. code-block:: python
@@ -35,7 +35,7 @@ The Space Time Split
 --------------------
 
 The two algebras can be related by the spacetime split.
-The bivectors in :math:`\mathbb{D}` which contain the time direction are identified with the vectors in :math:`\mathbb{P}`,
+The bivectors in :math:`\mathbb{R}_{1,3}` which contain the time direction are identified with the vectors in :math:`\mathbb{R}_3`,
 
 .. math::
 
@@ -76,7 +76,7 @@ Note that :code:`X.e10` is the coefficient of :math:`d_{10} = -d_{01}`: :code:`k
 Splitting a space-time vector (an event)
 ----------------------------------------
 
-A vector in :math:`\mathbb{D}` represents a unique place in space and time, i.e. an event.
+A vector in :math:`\mathbb{R}_{1,3}` represents a unique place in space and time, i.e. an event.
 To illustrate the split, create an event :math:`X`.
 
 .. code-block:: python
@@ -92,7 +92,7 @@ This can be *split* into time and space components by multiplying with the time-
     >>> X * d0
     4 + -1 𝐞₀₁ + -2 𝐞₀₂ + -3 𝐞₀₃
 
-and applying the map, which results in a scalar+vector in :math:`\mathbb{P}`
+and applying the map, which results in a scalar+vector in :math:`\mathbb{R}_3`
 
 .. code-block:: python
 
@@ -109,7 +109,7 @@ The space and time components can be separated by grade projection,
     >>> x.grade(1)  # the space component
     1 𝐞₁ + 2 𝐞₂ + 3 𝐞₃
 
-We therefore define a :code:`split()` function that acts on both vectors and bivectors in :math:`\mathbb{D}`, by multiplying only the odd part with :math:`d_0`.
+We therefore define a :code:`split()` function that acts on both vectors and bivectors in :math:`\mathbb{R}_{1,3}`, by multiplying only the odd part with :math:`d_0`.
 Splitting a spacetime bivector will be treated in the next section.
 
 .. code-block:: python
@@ -129,7 +129,7 @@ The split of a vector can be inverted by applying the inverse map, and multiplyi
 Splitting a Bivector
 --------------------
 
-Given a bivector :math:`F` in :math:`\mathbb{D}`,
+Given a bivector :math:`F` in :math:`\mathbb{R}_{1,3}`,
 
 .. code-block:: python
 
@@ -137,7 +137,7 @@ Given a bivector :math:`F` in :math:`\mathbb{D}`,
     >>> F
     1 𝐞₀₁ + 2 𝐞₀₂ + 3 𝐞₀₃ + 4 𝐞₁₂ + 5 𝐞₁₃ + 6 𝐞₂₃
 
-:math:`F` *splits* into a vector/bivector in :math:`\mathbb{P}`
+:math:`F` *splits* into a vector/bivector in :math:`\mathbb{R}_3`
 
 .. code-block:: python
 
@@ -158,8 +158,8 @@ If :math:`F` is interpreted as the electromagnetic bivector, the electric and ma
 Lorentz Transformations
 -----------------------
 
-Lorentz transformations are rotations in :math:`\mathbb{D}`, which are implemented with rotors.
-A rotor in :math:`\mathbb{D}` will, in general, have scalar, bivector, and quadvector components.
+Lorentz transformations are rotations in :math:`\mathbb{R}_{1,3}`, which are implemented with rotors.
+A rotor in :math:`\mathbb{R}_{1,3}` will, in general, have scalar, bivector, and quadvector components.
 We build one out of a *boost* in the :math:`p_1`-direction, whose bivector contains the time direction, and an ordinary rotation in space
 
 .. code-block:: python
@@ -203,7 +203,7 @@ The square of a bivector :math:`F` consists of a scalar and a pseudoscalar. Both
     >>> (F_ * F_).grade(0, 4)  # again without the rounding errors
     -63.0 + 16.0 𝐞₀₁₂₃
 
-It can be related to the :math:`E` and :math:`B` fields in :math:`\mathbb{P}` through the split. With :math:`i = p_{123}` we have :math:`F = E + iB`, and therefore
+It can be related to the :math:`E` and :math:`B` fields in :math:`\mathbb{R}_3` through the split. With :math:`i = p_{123}` we have :math:`F = E + iB`, and therefore
 
 .. math::
 

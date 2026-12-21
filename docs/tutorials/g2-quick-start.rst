@@ -1,5 +1,5 @@
 ================
-Quick Start (G2)
+Quick Start (ℝ₂)
 ================
 
 This page gives a terse introduction to using :code:`kingdon`, using a two-dimensional geometric algebra as the context.
@@ -7,7 +7,7 @@ This page gives a terse introduction to using :code:`kingdon`, using a two-dimen
 Setup
 -----
 
-First, import :code:`kingdon` and instantiate a two-dimensional algebra (G2),
+First, import :code:`kingdon` and instantiate a two-dimensional algebra :math:`\mathbb{R}_2`,
 
 .. code-block:: python
 

@@ -31,8 +31,8 @@ A complex number can be directly associated with a 2D spinor in the :math:`e_{12
 The even subalgebra of a two-dimensional geometric algebra is isomorphic to the complex numbers.
 We can set up translating functions which convert a 2D spinor into a complex number and vice versa. In two dimensions the spinor can also be mapped into vectors if desired.
 
-Below is an illustration of the three different planes, the latter two being contained within the geometric algebra of two dimensions, G2.
-Both spinors and vectors in G2 can be modeled as points on a plane, but they have distinct algebraic properties.
+Below is an illustration of the three different planes, the latter two being contained within the geometric algebra of two dimensions, :math:`\mathbb{R}_2`.
+Both spinors and vectors in :math:`\mathbb{R}_2` can be modeled as points on a plane, but they have distinct algebraic properties.
 
 .. image:: /_static/2dmap.svg
    :class: kd-diagram
