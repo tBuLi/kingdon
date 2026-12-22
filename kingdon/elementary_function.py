@@ -1,4 +1,10 @@
-""" The default runtime implementations of the elementary functions, which generated code looks up by name in :code:`Algebra.namespace`. """
+"""
+The default runtime implementations of the elementary functions,
+which generated code looks up by name in :code:`Algebra.namespace`.
+
+The names must mirror the `python array API <https://data-apis.org/array-api/latest/index.html>`__ whenever applicable,
+such that users can do :code:`Algebra(..., namespace=numpy)` and that should just work as expected.
+"""
 import inspect
 import math
 from functools import singledispatch, wraps
@@ -14,7 +20,7 @@ def _namespace(x):
     if isinstance(x, Number):
         # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
         return SimpleNamespace(
-            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=sqrt,
+            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=sqrt, asarray=np.asarray,
             cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
         )
     if hasattr(x, '__array_namespace__'):
@@ -115,8 +121,8 @@ def atan2c(z, c, /, k: int):
     return xp.where(near, series, closed)
 
 
-@stumpff.register(sympy.Expr)
-def _(z, /, k: int):
+@stumpff.register
+def _(z: sympy.Expr, /, k):
     r""" The Stumpff function :math:`c_k(z)` of a SymPy expression `z`. """
     if k == 0:
         return sympy.cos(sympy.sqrt(z))
@@ -125,8 +131,8 @@ def _(z, /, k: int):
     return sympy.Piecewise((1 / sympy.factorial(k), sympy.Eq(z, 0)), (closed, True))
 
 
-@atan2c.register(sympy.Expr)
-def _(z, c, /, k: int):
+@atan2c.register
+def _(z: sympy.Expr, c, /, k):
     """ The function :func:`atan2c` of SymPy expressions `z` and `c`. """
     if k > 0:
         closed = ((-1) ** (k - 1) * sympy.factorial(k - 1) * c / (z + c * c) ** k - (2 * k - 1) * atan2c(z, c, k - 1)) / (2 * z)
@@ -137,14 +143,14 @@ def _(z, c, /, k: int):
     return sympy.Piecewise((1 / c, sympy.Eq(square, 0)), (sympy.atanh(length / c).rewrite(sympy.log).rewrite(sympy.exp).simplify() / length, square > 0), (sympy.atan2(length, c) / length, True))
 
 
-@cos.register(sympy.Expr)
-def _(x, /):
+@cos.register
+def _(x: sympy.Expr, /):
     """ The cosine of a SymPy expression `x`. """
     return sympy.cos(x)
 
 
-@sin.register(sympy.Expr)
-def _(x, /):
+@sin.register
+def _(x: sympy.Expr, /):
     """ The sine of a SymPy expression `x`. """
     return sympy.sin(x)
 
@@ -154,4 +160,51 @@ def sqrt(x):
     return x ** 0.5
 
 
-NAMESPACE = {'cos': cos, 'sin': sin, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c}
+@singledispatch
+def asarray(x, /):
+    return _namespace(x).asarray(x)
+
+
+@asarray.register
+def _(x: sympy.Expr, /):
+    return sympy.Matrix(x)
+
+
+@asarray.register(list)
+@asarray.register(tuple)
+def _(x, /):
+    zero = sum(0 * v for v in sympy.flatten(x, cls=(list, tuple)))
+    convert = asarray.dispatch(type(zero))
+    return convert(x)
+
+
+@singledispatch
+def values_asarray(values, /, *, xp):
+    """Collect coefficients in `values` using array namespace `xp`."""
+    return values if hasattr(values, 'shape') else xp['asarray'](values)
+
+
+@values_asarray.register(list)
+@values_asarray.register(tuple)
+def _(values, /, *, xp):
+    if not values:
+        return xp['asarray'](values)
+    arrays = [values_asarray(v, xp=xp) for v in values]
+    if any(v.shape != arrays[0].shape for v in arrays):
+        arrays = xp['broadcast_arrays'](*arrays)
+    return xp['stack'](arrays)
+
+
+@singledispatch
+def solve(a, b, /):
+    """Solve `a @ x = b` in the array namespace of `a`."""
+    return _namespace(a).linalg.solve(a, b)
+
+
+@solve.register
+def _(a: sympy.MatrixBase, b, /):
+    return a.solve(b)
+
+
+NAMESPACE = {'cos': cos, 'sin': sin, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c,
+             'asarray': asarray, 'linalg': SimpleNamespace(solve=solve)}
