@@ -179,7 +179,8 @@ Using the reversion and grade projection operators, we can define the magnitude 
     >>> (A * ~A).grade(0)
     30
 
-For a multivector such as a vector or a rotor, whose :math:`A\tilde{A}` is a scalar, this is done by :code:`abs()`
+For a multivector such as a vector or a rotor, whose :math:`A\tilde{A}` is a scalar,
+:math:`|A|` is given by :code:`abs()`
 
 .. code-block:: python
 
@@ -191,7 +192,7 @@ For a multivector such as a vector or a rotor, whose :math:`A\tilde{A}` is a sca
 
 .. warning::
     In general :math:`A\tilde{A}` has other grades besides the scalar, as it does for the :code:`A` above.
-    :code:`abs(A)` is the scalar part of the square root of *all* of :math:`A\tilde{A}`,
+    In kingdon :code:`abs(A)` is defined as :math:`|A| = |\langle \sqrt{A\tilde{A}}\rangle|`
     so its square is not equal to :math:`\langle A\tilde{A}\rangle` in that case.
 
 Inverse
@@ -206,25 +207,36 @@ The inverse of a multivector is defined as :math:`A^{-1}A=1`
     >>> A.inv() * A
     1.0 + -1.11e-16 𝐞₃ + 1.11e-16 𝐞₁₂ + -5.55e-17 𝐞₁₃ + 2.78e-17 𝐞₂₃ + 1.11e-16 𝐞₁₂₃
 
-That is 1, up to rounding errors. To keep these out of the rest of this page we define a little helper, which drops the coefficients that are practically zero
+That is 1, up to rounding errors. To keep these out of the rest of this page we recreate the algebra with a :code:`wrapper`.
+This is a decorator that :code:`kingdon` applies to every function it generates, and ours replaces the coefficients that are practically zero by zero
 
 .. code-block:: python
 
-    >>> def chop(x):
-    ...     return x.filter(lambda v: abs(v) > 1e-12)
-    >>> chop(A.inv() * A)
+    >>> def chop(func):
+    ...     def chopped_func(*args):
+    ...         return [0.0 if isinstance(v, float) and abs(v) < 1e-12 else v for v in func(*args)]
+    ...     return chopped_func
+    >>> alg = Algebra(3, wrapper=chop)
+    >>> globals().update(alg.blades)
+    >>> A = 1 + 2*e1 + 3*e12 + 4*e123
+    >>> A.inv() * A
     1.0
+
+Note that this changes the computed values, and not just how they are displayed, so only use it when such small coefficients carry no meaning.
 
 Dual
 ~~~~
 
-The dual of a multivector :math:`A` can be defined as
+The pseudoscalar of a GA is its highest grade element.
+If the inverse of the pseudoscalar :math:`I` exists,
+the dual of a multivector :math:`A` can be defined as
 
 .. math::
 
     AI^{-1}
 
-where :math:`I` is the pseudoscalar for the GA. In :math:`\mathbb{R}_3`, the dual of a vector is a bivector,
+where :math:`I` is the pseudoscalar for the GA.
+In :math:`\mathbb{R}_3`, the dual of a vector is a bivector,
 
 .. code-block:: python
 
@@ -233,6 +245,9 @@ where :math:`I` is the pseudoscalar for the GA. In :math:`\mathbb{R}_3`, the dua
     -3 𝐞₁₂ + 2 𝐞₁₃ + -1 𝐞₂₃
     >>> a * e123.inv()
     -3.0 𝐞₁₂ + 2.0 𝐞₁₃ + -1.0 𝐞₂₃
+
+If the inverse of the pseudoscalar does not exist, such as in PGA, duality can still be defined.
+See the documentation of :meth:`~kingdon.multivector.MultiVector.dual` for more details.
 
 Display Precision
 ~~~~~~~~~~~~~~~~~
@@ -328,14 +343,14 @@ For example
     >>> R = (-math.pi/4 * e12).exp()  # enacts rotation by pi/2
     >>> R
     0.707 + -0.707 𝐞₁₂
-    >>> chop(R * e1 * ~R)  # rotate e1 by pi/2 in the e12-plane
+    >>> R * e1 * ~R  # rotate e1 by pi/2 in the e12-plane
     1.0 𝐞₂
 
 Rotors are normalized, so here too we can use the conjugation operator
 
 .. code-block:: python
 
-    >>> chop(R >> e1)
+    >>> R >> e1
     1.0 𝐞₂
 
 Some Ways to use Functions
@@ -359,7 +374,7 @@ And use it like this
 
     >>> a = e1 + e2 + e3
     >>> R = R12(math.pi/2)
-    >>> chop(R >> a)
+    >>> R >> a
     -1.0 𝐞₁ + 1.0 𝐞₂ + 1 𝐞₃
 
 You might as well make the angle argument a bivector, so that you can control the plane of rotation as well as the angle
@@ -439,7 +454,7 @@ To make cascading a sequence of rotations as concise as possible, we could defin
     ...     R = reduce(mul, R_lst)  # apply the geometric product to list of rotors
     ...     return R >> x
     >>> # rotation sequence by pi/2-in-e12 THEN pi/2-in-e23
-    >>> chop(R_seq(math.pi/2 * e23, math.pi/2 * e12, e1))
+    >>> R_seq(math.pi/2 * e23, math.pi/2 * e12, e1)
     1.0 𝐞₃
 
 Changing Basis Names
