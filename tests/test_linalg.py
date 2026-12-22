@@ -24,6 +24,7 @@ def test_solve_sparse_right_hand_side(xp, value):
         assert array_namespace(f.kernel.values(), b.values()) is xp
     x = linalg.solve(f, b)
     assert isinstance(x, Vector)
+    assert x.shape == b.shape
     assert same(x, alg.vector(e1=b.e1 / 2, e2=b.e1 / 2))
     if xp is not None:
         assert array_namespace(x.values()) is xp

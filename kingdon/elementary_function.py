@@ -15,14 +15,26 @@ import numpy as np
 import sympy
 
 
-def _namespace(x):
-    """ The namespace with the array API functions for `x`. """
+@singledispatch
+def _registered_namespace(x):
+    return None
+
+
+@_registered_namespace.register(sympy.Expr)
+@_registered_namespace.register(sympy.MatrixBase)
+def _(x):
+    return _SYMPY_NAMESPACE
+
+
+def _namespace(x, *others):
+    """Use the first registered namespace among `x` and `others`,
+    falling back to the native namespace of `x`.
+    """
+    for operand in (x, *others):
+        if (xp := _registered_namespace(operand)) is not None:
+            return xp
     if isinstance(x, Number):
-        # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
-        return SimpleNamespace(
-            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=sqrt, asarray=np.asarray,
-            cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
-        )
+        return _NUMBER_NAMESPACE
     if hasattr(x, '__array_namespace__'):
         return x.__array_namespace__()
     raise TypeError(f'{type(x).__name__} does not implement __array_namespace__ of the array API standard, so its functions are unknown. Register implementations for it with Algebra(namespace=...).')
@@ -165,17 +177,11 @@ def asarray(x, /):
     return _namespace(x).asarray(x)
 
 
-@asarray.register
-def _(x: sympy.Expr, /):
-    return sympy.Matrix(x)
-
-
 @asarray.register(list)
 @asarray.register(tuple)
 def _(x, /):
     zero = sum(0 * v for v in sympy.flatten(x, cls=(list, tuple)))
-    convert = asarray.dispatch(type(zero))
-    return convert(x)
+    return _namespace(zero).asarray(x)
 
 
 @singledispatch
@@ -195,16 +201,22 @@ def _(values, /, *, xp):
     return xp['stack'](arrays)
 
 
-@singledispatch
 def solve(a, b, /):
-    """Solve `a @ x = b` in the array namespace of `a`."""
-    return _namespace(a).linalg.solve(a, b)
+    """Solve `a @ x = b`."""
+    return _namespace(a, b).linalg.solve(a, b)
 
 
-@solve.register
-def _(a: sympy.MatrixBase, b, /):
-    return a.solve(b)
+def _sympy_solve(a, b, /):
+    return sympy.Matrix(a).solve(sympy.Matrix(b))
 
+
+_SYMPY_NAMESPACE = SimpleNamespace(asarray=sympy.Matrix, linalg=SimpleNamespace(solve=_sympy_solve))
+
+# Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
+_NUMBER_NAMESPACE = SimpleNamespace(
+    where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=sqrt, asarray=np.asarray,
+    cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
+)
 
 NAMESPACE = {'cos': cos, 'sin': sin, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c,
              'asarray': asarray, 'linalg': SimpleNamespace(solve=solve)}

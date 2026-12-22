@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import reduce
 
-from kingdon.multivector import MultiVector
+from kingdon.multivector import MultiVector, _coefficients
 from kingdon.operator_dict import GeometricFunction, _geometric_function_of, _kernel_factors_and_entries
 
 
@@ -37,8 +37,14 @@ def solve(f: GeometricFunction, b: MultiVector) -> MultiVector:
     Solve :code:`f(x) = b` for a unary extensor `f` and multivector `b`.
     Return the unique solution `x` of the declared input type of `f`.
     """
-    items = dict(b.asmvtype(type(f.kernel)).items())
     namespace = f.algebra.namespace
-    augmented_matrix = namespace['asarray']([[*row, items.get(k, 0)] for k, row in f.kernel.items()])
-    x = namespace['linalg'].solve(augmented_matrix[:, :-1], augmented_matrix[:, -1:])
-    return f.arguments[f._open_positions[0]](f.algebra, f.algebra.values_asarray(x))
+    kernel = f.kernel
+    a = namespace['asarray'](kernel.values())
+
+    b = b.asmvtype(type(kernel))
+    coefficients = _coefficients(b, kernel.keys())
+    rhs = namespace['asarray'](f.algebra.values_asarray(coefficients))
+
+    x = namespace['linalg'].solve(a, rhs)
+    input_type = f.arguments[f._open_positions[0]]
+    return input_type(f.algebra, f.algebra.values_asarray(x))
