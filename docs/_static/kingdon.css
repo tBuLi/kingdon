@@ -384,3 +384,9 @@ html:not(.dark) .highlight {
 .yue ul.kd-features li > p {
   margin: 0.15rem 0;
 }
+
+/* Line drawings in black on a transparent background, which would vanish on the dark page. */
+html.dark img.kd-diagram {
+  background: #fff;
+  padding: 0.5rem;
+}
