@@ -1,19 +1,32 @@
 import numpy as np
 import pytest
 import sympy
+from array_api_compat import array_namespace
 
 from kingdon import Algebra, Direction, Point, Scalar, Vector, linalg
 
+from .conftest import ARRAY_LIBS
 from .geom_funcs_helpers import same
 
 
-@pytest.mark.parametrize('value', [2., np.array([1., 2., 3.]), sympy.Symbol('b')], ids=['float', 'batch', 'sympy'])
-def test_solve_sparse_right_hand_side(value):
-    alg = Algebra(2)
+@pytest.mark.parametrize(('xp', 'value'), [
+    pytest.param(None, 2., id='float'),
+    pytest.param(None, np.array([1., 2., 3.]), id='batch'),
+    pytest.param(None, sympy.Symbol('b'), id='sympy'),
+    *(pytest.param(lib, 2., id=f'{lib}-scalar') for lib in ARRAY_LIBS),
+    *(pytest.param(lib, [1., 2., 3.], id=f'{lib}-batch') for lib in ARRAY_LIBS),
+], indirect=['xp'])
+def test_solve_sparse_right_hand_side(xp, value):
+    alg = Algebra(2, namespace=xp)
     f = alg.vector([[1., 1.], [1., -1.]])(Vector)
-    b = alg.vector(e1=value)
+    b = alg.vector(e1=value if xp is None else xp.asarray(value))
+    if xp is not None:
+        assert array_namespace(f.kernel.values(), b.values()) is xp
     x = linalg.solve(f, b)
     assert isinstance(x, Vector)
+    assert same(x, alg.vector(e1=b.e1 / 2, e2=b.e1 / 2))
+    if xp is not None:
+        assert array_namespace(x.values()) is xp
     assert same(f(x), b)
 
 
