@@ -31,6 +31,16 @@ def test_solve_sparse_right_hand_side(xp, value):
     assert same(f(x), b)
 
 
+def test_solve_between_unary_extensors():
+    alg = Algebra(2, namespace=np)
+    f = alg.vector([[2., 1.], [0., 1.]])(Vector)
+    g = alg.vector([[1., 0.], [1., 3.]])(Vector)
+    h = linalg.solve(f, g)
+    for v in alg.frame:
+        assert isinstance(h(v), Vector)
+        assert same(f(h(v)), g(v))
+
+
 def test_solve_for_a_point_given_a_bilinear_direction():
     alg = Algebra.fromname('3DPGA', namespace=np)
     origin = alg.point([1., 2., 3.])

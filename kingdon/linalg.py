@@ -32,11 +32,15 @@ def matrix_power(f: GeometricFunction, n: int) -> GeometricFunction:
     return reduce(lambda composition, _: f(composition), range(n - 1), f)
 
 
-def solve(f: GeometricFunction, b: MultiVector) -> MultiVector:
+def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVector | GeometricFunction:
     """
-    Solve :code:`f(x) = b` for a unary extensor `f` and multivector `b`.
-    Return the unique solution `x` of the declared input type of `f`.
+    Solve :code:`f(x) = b` in the input type of the unary extensor `f`.
+    For a unary extensor `b`, the solution has the same open argument.
+    For example, :code:`h = solve(f, b)` gives :code:`f(h(v)) == b(v)`.
     """
+    if isinstance(b, GeometricFunction):
+        return solve(f, b.kernel)(b.arguments[b._open_positions[0]])
+
     namespace = f.algebra.namespace
     kernel = f.kernel
     a = namespace['asarray'](kernel.values())
