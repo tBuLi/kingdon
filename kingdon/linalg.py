@@ -34,21 +34,39 @@ def matrix_power(f: GeometricFunction, n: int) -> GeometricFunction:
 
 def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVector | GeometricFunction:
     """
-    Solve :code:`f(x) = b` in the input type of the unary extensor `f`.
-    For a unary extensor `b`, the solution has the same open argument.
-    For example, :code:`h = solve(f, b)` gives :code:`f(h(v)) == b(v)`.
+    Solve :code:`f(x) = b` for the free components of `x`.
+    For an extensor `b` of any arity, :code:`h = solve(f, b)` gives
+    :code:`f(h(*v)) == b(*v)`.
     """
-    if isinstance(b, GeometricFunction):
-        return solve(f, b.kernel)(b.arguments[b._open_positions[0]])
-
     namespace = f.algebra.namespace
     kernel = f.kernel
     a = namespace['asarray'](kernel.values())
-
-    b = b.asmvtype(type(kernel))
-    coefficients = _coefficients(b, kernel.keys())
-    rhs = namespace['asarray'](f.algebra.values_asarray(coefficients))
-
-    x = namespace['linalg'].solve(a, rhs)
     input_type = f.arguments[f._open_positions[0]]
-    return input_type(f.algebra, f.algebra.values_asarray(x))
+    # In free coordinates, f(x) = A x + c. The free input columns form A,
+    # and evaluating the kernel on the fixed components alone gives c.
+    fixed_part = input_type.fromkeysvalues(f.algebra, (), [], raw=True)
+    free = [i for i, value in enumerate(fixed_part.type_layout.values()) if value is ...]
+    if len(free) < len(fixed_part.type_layout):
+        a = a[:, free]
+
+    def solve_linear(target):
+        """
+        Solve A x = b for the free input components x, where A is the
+        linear part of `f` and b holds the free components of `target`.
+        """
+        coefficients = _coefficients(target.asmvtype(type(kernel)), kernel.keys())
+        rhs = namespace['asarray'](f.algebra.values_asarray(coefficients))
+        # Each combination of input blades is one right-hand side.
+        if len(rhs.shape) > 2:
+            x = namespace['linalg'].solve(a, rhs.reshape(rhs.shape[0], -1)).reshape(rhs.shape)
+        else:
+            x = namespace['linalg'].solve(a, rhs)
+        return input_type(f.algebra, f.algebra.values_asarray(x))
+
+    if isinstance(b, GeometricFunction):
+        x = solve_linear(b.kernel)(*(b.arguments[i] for i in b._open_positions))
+    else:
+        x = solve_linear(b)
+    # Subtract A⁻¹c once, since a correction inside b's kernel would scale with its arguments.
+    # Removing fixed_part from the correction preserves the fixed components of x.
+    return x - (solve_linear(kernel(fixed_part)) - fixed_part) if fixed_part else x
