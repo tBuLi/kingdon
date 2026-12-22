@@ -21,7 +21,7 @@ from kingdon.derivative import DifferentialOperator
 from kingdon.operator_dict import AlgebraError, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.taperecorder import TapeRecorder
 from kingdon.polynomial import RationalPolynomial, elementary_function, cos, sin, sqrt, stumpff, atan2c
-from kingdon.elementary_function import NAMESPACE
+from kingdon.elementary_function import NAMESPACE, values_asarray
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
     MultiVector, MultiVectorType,
@@ -85,9 +85,9 @@ class Algebra:
         printing into a python function slower.
     :param wrapper: A function that is always applied to the generated functions as a decorator. For example,
         using :code:`numba.njit` as a wrapper will ensure that all kingdon code is jitted using numba.
-    :param values_asarray: An array construction function that is always applied to values of a multivector upon
-        creation of a new mv. For example, this could be :code:`numpy.array` or :code:`torch.asarray` to ensure
-        that mv's are always your favorite arrays.
+    :param values_asarray: How to collect multivector coefficients.
+        Defaults to stacking them with the supplied array namespace,
+        or :code:`list` without one.
     :param symbolcls: The symbol class used for symbolic multivectors. By default, this :class:`sympy.core.symbol.Symbol`.
     :param codegen_symbolcls: The symbol class used during codegen. By default, this is our own fast
         :class:`~kingdon.polynomial.RationalPolynomial` class.
@@ -180,7 +180,7 @@ class Algebra:
     # Wrapper function applied to the codegen generated functions.
     wrapper: Callable = field(default=None, repr=False, compare=False)
     # Constructor to be called on the values upon mv creation.
-    values_asarray: Callable = field(default=list, repr=False, compare=False)
+    values_asarray: Callable | None = field(default=None, repr=False, compare=False)
 
     # This simplify func is applied to every component after a symbolic expression is called, to simplify and filter by.
     simp_func: Callable = field(default=lambda v: v if not isinstance(v, sympy.Expr) else sympy.simplify(sympy.expand(v)), repr=False, compare=False)
@@ -198,6 +198,8 @@ class Algebra:
         if overrides is not None and not isinstance(overrides, Mapping):
             overrides = {name: value for name, value in vars(overrides).items() if not name.startswith('_')}
         self.namespace = {**NAMESPACE, **(overrides or {})}
+        if self.values_asarray is None:
+            self.values_asarray = partial(values_asarray, xp=self.namespace) if 'stack' in self.namespace else (overrides or {}).get('asarray', list)
         self.elementary = ElementaryFunctions(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
         self._runtime_names, self._codegen_names = ChainMap({}, self.namespace), ChainMap({}, self.elementary)
         if self.lambdifier is None:
