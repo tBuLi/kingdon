@@ -1,7 +1,26 @@
 import pytest
+from array_api_compat import array_namespace
 
 from kingdon import Algebra
 from kingdon.elementary_function import NAMESPACE
+
+
+# The array libraries these tests run against: those that einops has a backend for and that
+# array-api-compat can wrap into an array API namespace. Any that is not installed is skipped.
+ARRAY_LIBS = {'numpy': 'numpy', 'torch': 'torch', 'jax': 'jax.numpy', 'cupy': 'cupy'}
+
+
+@pytest.fixture(params=list(ARRAY_LIBS))
+def xp(request):
+    """ The array API namespace to run a test with, skipped when its library is not installed. """
+    if request.param is None:
+        return None
+    lib = pytest.importorskip(ARRAY_LIBS[request.param])
+    if request.param == 'jax':
+        # Without x64 mode jax silently turns float64 into float32, which is too coarse for the tests that ask for float64.
+        import jax
+        jax.config.update('jax_enable_x64', True)
+    return array_namespace(lib.empty(0))
 
 
 @pytest.fixture(params=[None, 'njit'])

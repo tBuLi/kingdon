@@ -9,10 +9,7 @@ import pytest
 
 from kingdon import Algebra, Bireflection, Bivector, Direction, MultiVector, Point, Vector
 
-from . import test_array
 from .geom_funcs_helpers import fails_loudly, isextensor, same, sample
-
-xp = test_array.xp
 
 
 @pytest.fixture

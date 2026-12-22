@@ -6,7 +6,7 @@ from functools import partial
 import einops
 import numpy as np
 import pytest
-from array_api_compat import (array_namespace, is_array_api_obj, is_cupy_array,
+from array_api_compat import (is_array_api_obj, is_cupy_array,
                               is_numpy_namespace, is_torch_namespace)
 from einops import rearrange, reduce, repeat, pack, unpack, einsum, asnumpy, parse_shape
 from einops.tests import FLOAT_REDUCTIONS
@@ -19,24 +19,9 @@ import kingdon.einops_backend  # noqa: F401  # registers KingdonBackend with ein
 alg = Algebra(2)  # 4 blades: e, e1, e2, e12
 KEYS = tuple(alg.canon2bin.values())
 
-# The array libraries these tests run against: those that einops has a backend for and that
-# array-api-compat can wrap into an array API namespace. Any that is not installed is skipped.
-ARRAY_LIBS = {'numpy': 'numpy', 'torch': 'torch', 'jax': 'jax.numpy', 'cupy': 'cupy'}
-
 # Stacking arrays of different shapes into one array is an error, which numpy, jax and cupy
 # spell as a ValueError but torch as a RuntimeError.
 STACK_ERRORS = (ValueError, RuntimeError)
-
-
-@pytest.fixture(params=list(ARRAY_LIBS))
-def xp(request):
-    """ The array API namespace to run a test with, skipped when its library is not installed. """
-    lib = pytest.importorskip(ARRAY_LIBS[request.param])
-    if request.param == 'jax':
-        # Without x64 mode jax silently turns float64 into float32, which is too coarse for the tests that ask for float64.
-        import jax
-        jax.config.update('jax_enable_x64', True)
-    return array_namespace(lib.empty(0))
 
 
 def to_numpy(x):
