@@ -40,7 +40,8 @@ def compiled(wrapper):
     if wrapper is None:
         return {}
     from numba.extending import register_jitable
-    return {'wrapper': wrapper, 'namespace': {name: register_jitable(f) for name, f in NAMESPACE.items()}}
+    # Passing asarray overrides how coefficients are collected, and linalg is a namespace.
+    return {'wrapper': wrapper, 'namespace': {name: register_jitable(f) for name, f in NAMESPACE.items() if name not in ("asarray", "linalg")}}
 
 
 @pytest.fixture

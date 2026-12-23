@@ -9,5 +9,6 @@ kingdon.elementary_function
    :toctree: generated/
    :nosignatures:
 
+   sqrt
    stumpff
    atan2c

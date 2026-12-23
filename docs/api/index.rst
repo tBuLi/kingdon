@@ -17,6 +17,7 @@ API Reference
    :maxdepth: 1
 
    operators
+   derivative
    reductions
    matrixreps
    linalg
