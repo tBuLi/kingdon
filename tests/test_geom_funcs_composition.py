@@ -1,7 +1,13 @@
 """
-Composition and powers, following ADR 0001: each geometric function operand brings its own open arguments in order, except for add and sub between two geometric functions, which share them.
+Composition: every operator and multivector method acts on the output
+of a geometric function. A unary one keeps its arguments. For a binary
+one, each geometric function operand brings its own open arguments in
+order, except in a sum or difference of two geometric functions, which
+share them.
 
-Many mistakes already raise TypeError before `GeometricFunction` exists, so every test first builds its geometric function with `f(Vector)`, which only works once it does.
+Many mistakes already raise TypeError before `GeometricFunction`
+exists, so every test first builds its geometric function with
+`f(Vector)`, which only works once it does.
 """
 import operator
 
@@ -9,7 +15,8 @@ import numpy as np
 import pytest
 import sympy
 
-from kingdon import Algebra, Bivector, MultiVector, Point, Vector
+from kingdon import Algebra, Bivector, Direction, MultiVector, Point, Vector
+from kingdon.linalg import matrix_power
 
 from .geom_funcs_helpers import fails_loudly, isextensor, same, sample
 
@@ -20,7 +27,7 @@ def contract(B, a):
 
 PARTIAL_APPLICATIONS = {
     'symbolic=False': lambda alg: alg.add_operator(contract, symbolic=False),
-    'custom codegen_symbolcls': lambda alg: alg.add_operator(contract, symbolic=True, codegen_symbolcls=sympy.Symbol),
+    'custom codegen_symbolcls': lambda alg: alg.geometric_function(contract, symbolic=True, codegen_symbolcls=sympy.Symbol),
     'large built-in': lambda alg: alg.ip,
 }
 
@@ -45,7 +52,7 @@ def f(alg, kind):
     if kind in PARTIAL_APPLICATIONS:
         return PARTIAL_APPLICATIONS[kind](alg)(alg.blades.e12)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f(a):
         return a + (alg.blades.e12 | a)
 
@@ -54,7 +61,7 @@ def f(alg, kind):
 
 @pytest.fixture
 def g(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a):
         return a - (alg.blades.e23 | a)
 
@@ -63,7 +70,7 @@ def g(alg):
 
 @pytest.fixture
 def h(alg):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def h(c, d):
         return c * d
 
@@ -99,13 +106,24 @@ def test_every_binary_method_acts_on_the_output_of_a_geom_func(alg, f, a, x):
         assert same(getattr(alg, name)(f, x)(a), getattr(alg, name)(f(a), x))  # e.g. alg.gp(f, x)(a) == alg.gp(f(a), x)
 
 
+@pytest.mark.parametrize('kind', ['symbolic', *PARTIAL_APPLICATIONS])
+def test_every_unary_method_acts_on_the_output_of_a_geom_func(alg, f, a):
+    methods = [(name, ()) for name in ('neg', '__neg__', 'reverse', '__invert__', 'involute', 'conjugate', 'square', 'normsq', 'norm', 'normalized', 'inv', 'outerexp', 'polarity', 'unpolarity', 'hodge', 'unhodge', 'dual', 'undual')]
+    for name, args in [*methods, ('grade', (1,)), *(('__pow__', (n,)) for n in (0, 2, 3, -1))]:
+        m = getattr(f, name)(*args)
+        assert m.arguments == f.arguments
+        assert same(m(a), getattr(f(a), name)(*args))  # e.g. (f ** 3)(a) == f(a) ** 3
+    for name in ('reverse', 'inv', 'polarity'):
+        assert same(getattr(alg, name)(f)(a), getattr(alg, name)(f(a)))  # e.g. alg.reverse(f)(a) == alg.reverse(f(a))
+
+
 def test_number_as_an_operand_acts_on_the_output_of_a_geom_func(f, a):
     assert same((2 * f)(a), 2 * f(a))
     assert same((f - 2)(a), f(a) - 2)
 
 
 def test_composing_a_scaled_geom_func_with_an_operand_gives_the_direct_result(alg, a, x):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def double(c):
         return 2 * c
 
@@ -136,7 +154,7 @@ def test_sum_and_difference_of_geom_funcs_share_their_arguments(f, g, a):
 
 
 def test_sum_of_geom_funcs_needs_equal_arity(alg, f, h, a):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def scale(c):
         return 2 * c
 
@@ -153,7 +171,7 @@ def test_multilinearity_of_a_composition_with_a_multivector_operand(f, x):
 
 
 def test_geom_func_as_an_argument_of_a_geom_func_brings_its_own_open_arguments(alg, f, g, h, a, b, x):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def negate(c):
         return -c
 
@@ -178,13 +196,27 @@ def test_extensor_from_a_kernel_composes_with_a_geom_func():
 def test_composition_keeps_fixed_components():
     alg = Algebra.fromname('3DPGA')
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def ident(p: Point):
         return p
 
     p = sample(alg.point)
     assert same(ident(ident)(p), ident(ident(p)))
-    assert same((ident ** 2)(p), p)
+    assert same(ident.kernel(p), p)
+    assert same(matrix_power(ident, 2)(p), p)
+
+
+def test_composition_passes_the_fixed_weight_of_an_intermediate_point():
+    alg = Algebra.fromname('3DPGA')
+    origin = alg.point([0., 0., 0.])
+
+    @alg.geometric_function
+    def position(d: Direction):
+        return d + origin
+
+    translate = alg.sw(sample(alg.translation), Point)
+    d = sample(alg.direction)
+    assert same(translate(position)(d), translate(position(d)))
 
 
 def test_composition_prints_the_outer_geom_func_around_the_inner_one(alg, h):
@@ -210,6 +242,17 @@ def test_composition_keeps_the_value_of_a_multivector_operand(alg, f, a):
     expected = x * f(a)
     x.values()[:] = [5., 6., 7.]
     assert same(m(a), expected)
+
+
+@pytest.mark.parametrize('symbolic', [False, True], ids=['recorded', 'symbolic'])
+@pytest.mark.parametrize('values', [[1., 2., 3.], np.arange(6.).reshape(3, 2), sympy.symbols('c1:4')], ids=['float', 'batch', 'sympy'])
+def test_composition_keeps_a_captured_constant_of_any_coefficient_type(symbolic, values):
+    alg = Algebra(3)
+    c, x = alg.vector(values), alg.vector([1., 2., 3.])
+    constant = alg.geometric_function(lambda x: c, symbolic=symbolic)
+    product = alg.geometric_function(lambda x: c * x, symbolic=symbolic)
+    assert same((x * constant)(x), x * c)
+    assert same((x * product)(x), x * c * x)
 
 
 def test_composition_runs_a_symbolic_false_operand_symbolically(alg, a, b, x):
@@ -250,20 +293,20 @@ def test_different_geom_funcs_give_their_own_values_in_a_symbolic_false_operator
     """ `f_g(a)` and `f(g(a))` differ only in punctuation, and two lambdas print the same. """
     alg = Algebra(2)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f(a):
         return 2 * a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a):
         return 3 * a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f_g(a):
         return 5 * a
 
     left, right = alg.gp(f_g, Vector), alg.gp(f(g), Vector)
-    double, triple = alg.add_operator(lambda a: 2 * a, symbolic=True), alg.add_operator(lambda a: 3 * a, symbolic=True)
+    double, triple = alg.geometric_function(lambda a: 2 * a), alg.geometric_function(lambda a: 3 * a)
 
     @alg.add_operator(symbolic=False)
     def compositions(c, d):
@@ -282,11 +325,11 @@ def test_operands_whose_symbol_names_collide_stay_separate():
     """ `a` on e12 and `a1` on e2 would both give the symbol `a12`. """
     alg = Algebra(2)
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def first(a):
         return a
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def second(a1):
         return a1
 
@@ -296,43 +339,16 @@ def test_operands_whose_symbol_names_collide_stay_separate():
 
 
 @pytest.mark.parametrize('values_asarray', [np.asarray], ids=['numpy'])
-def test_power_is_repeated_application(f, h, a, b, x):
-    assert same((f ** 2)(a), f(f(a)))
-    assert same((f ** 3)(a), f(f(f(a))))
-    assert same((h ** 2)(a, b, x), h(h(a, b), x))
+def test_matrix_power_is_repeated_composition(alg, f, a):
+    assert same(matrix_power(f, 3)(a), f(f(f(a))))
     K = f.kernel.values()
-    assert np.allclose((f ** 2).kernel.values(), K @ K)
-
-
-def test_power_zero_is_the_identity_whatever_the_geom_func(alg, f, h, a):
+    assert np.allclose(matrix_power(f, 2).kernel.values(), K @ K)
     B = sample(alg.bivector)
-    assert same((f ** 0)(B), B)
-    assert same((h(Vector, Vector) ** 0)(a), a)
-
-
-def test_negative_or_fractional_power_raises_value_error(f):
-    for n in (-1, 0.5):
-        with pytest.raises(ValueError):
-            f ** n
-
-
-def test_pointwise_negation(alg, h, a, b):
-    for f, args in ((h(Vector, Vector), (a, b)), (h(a, Vector), (b,))):
-        for negated in (-f, f.neg(), alg.neg(f)):
-            assert negated.arguments == f.arguments
-            assert same(negated(*args), -f(*args))
-    assert same((alg.neg ** 2)(a), a)
-
-
-def test_other_unary_operations_raise_on_a_geom_func(alg, f):
-    for unary in (operator.invert, abs, alg.reverse, alg.reverse(Vector), alg.square, alg.inv):
-        with pytest.raises(TypeError):
-            unary(f)
-    assert not any(hasattr(f, name) for name in ('reverse', 'square', 'inv', 'dual', 'exp', 'map', 'filter'))
+    assert same(matrix_power(f, 0)(B), B)
 
 
 def test_list_returning_operators_raise_in_composition(alg, f, h, a, b, x):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def list_gp(c, d) -> list[MultiVector]:
         return [c * d, d * c]
 
@@ -350,24 +366,15 @@ def alg7():
 
 @pytest.fixture
 def product7(alg7):
-    @alg7.add_operator(symbolic=True)
+    @alg7.geometric_function(symbolic=True)
     def product(a, b):
         return a * b
 
     return product
 
 
-def test_large_unary_builtin_given_a_geom_func_fails_loudly(alg7, product7):
-    m = product7(sample(alg7.vector))
-    a = sample(alg7.vector)
-    assert same((-m)(a), -m(a))
-    for name in ('reverse', 'involute', 'conjugate', 'square', 'inv', 'normsq', 'polarity', 'unpolarity', 'hodge', 'unhodge'):
-        with fails_loudly():
-            getattr(alg7, name)(m)
-
-
 def test_symbolic_geom_funcs_in_a_large_algebra_compose(alg7, product7):
-    @alg7.add_operator(symbolic=True)
+    @alg7.geometric_function(symbolic=True)
     def wedge(c):
         return c ^ alg7.blades.e1
 

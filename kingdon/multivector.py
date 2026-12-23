@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from functools import reduce, cached_property, wraps
 from numbers import Number
 from typing import ClassVar, TYPE_CHECKING
-from types import EllipsisType, SimpleNamespace
+from types import EllipsisType
 import re
+import warnings
 
 import numpy as np
 import sympy as sp
@@ -88,6 +89,26 @@ def to_shape_tuple(func):
     return wrapper
 
 
+def composite(unary_operator):
+    """
+    Mark :code:`unary_operator`, a multivector method that makes more
+    than one call to an operator of the algebra, as composite. Every
+    such method must get this decorator. On a multivector the decorated
+    method just runs :code:`unary_operator`. On a geometric function it
+    hands :code:`unary_operator` and its other arguments to the
+    geometric function, which applies it to its output in a single
+    step. Run step by step instead, a binary operation inside
+    :code:`unary_operator`, such as the division in :code:`normalized`,
+    would give each of its operands its own arguments.
+    """
+    @wraps(unary_operator)
+    def wrapper(self, *args, **kwargs):
+        if isinstance(self, MultiVector):
+            return unary_operator(self, *args, **kwargs)
+        return self._on_output(unary_operator, *args, **kwargs)
+    return wrapper
+
+
 @dataclass(init=False)
 class MultiVector(metaclass=MultiVectorType):
     algebra: "Algebra"
@@ -111,9 +132,12 @@ class MultiVector(metaclass=MultiVectorType):
         """
         Exact equality of the coefficients, reducing array coefficients to a single boolean.
         A blade missing on one side is zero there, and the fixed values of a type count as coefficients, so multivectors of different types can be equal.
+        Anything that is not a multivector is a scalar, as in the binary operators.
         """
+        if isinstance(other, type):
+            return NotImplemented  # An instance can never be equal to a type.
         if not isinstance(other, MultiVector):
-            return NotImplemented
+            other = Scalar.fromkeysvalues(self.algebra, (0,), [other])
         if self.algebra != other.algebra or self._values_shape() != other._values_shape():
             return False
 
@@ -271,7 +295,7 @@ class MultiVector(metaclass=MultiVectorType):
                 return keys
 
             if grades is None:
-                grades = tuple(range(algebra.d + 1))
+                grades = getattr(cls, 'layout_grades', None) or tuple(range(algebra.d + 1))
             keys = tuple(algebra.indices_for_grades(grades))
         else:
             if not all(isinstance(k, int) for k in keys):  # Not done in one loop because then we would always create a new keys tuple even if it is already all ints.
@@ -389,6 +413,7 @@ class MultiVector(metaclass=MultiVectorType):
         grades_in_fixed_layout = {k.bit_count() for k, v in self.type_layout.items() if v != ...}
         return tuple(sorted(grades_in_keys | grades_in_fixed_layout))
 
+    @composite
     def grade(self, *grades):
         """
         Returns a new  :class:`~kingdon.multivector.MultiVector` instance with
@@ -417,7 +442,8 @@ class MultiVector(metaclass=MultiVectorType):
             # Allowed symbol classes. codegen_symbolcls might refer to a constructor (method): get the class instead.
             symbolcls = algebra.codegen_symbolcls
             symbol_classes = (*symbol_classes, symbolcls.__self__ if hasattr(symbolcls, '__self__') else symbolcls)
-        return any(isinstance(v, symbol_classes) for v in values)
+        # A multivector coefficient, such as a dual number, is symbolic when its own coefficients are.
+        return any(isinstance(v, symbol_classes) or isinstance(v, MultiVector) and v.issymbolic for v in values)
 
     @cached_property
     def issymbolic(self):
@@ -458,6 +484,7 @@ class MultiVector(metaclass=MultiVectorType):
         r""" Squared norm: :math:`x \widetilde{x}`. """
         return self.algebra.normsq(self)
 
+    @composite
     def norm(self):
         r""" Norm: :math:`\sqrt{x \widetilde{x}}`. """
         normsq = self.normsq()
@@ -473,6 +500,7 @@ class MultiVector(metaclass=MultiVectorType):
         """
         return abs(self.norm().e)
 
+    @composite
     def normalized(self):
         """ Normalized version of this multivector. """
         return self / self.norm()
@@ -735,13 +763,22 @@ class MultiVector(metaclass=MultiVectorType):
         return self.fromkeysvalues(self.algebra, keys=keys, values=values)
 
     def asmvtype(self, MVType=None):
-        """ Cast to a specific multivector type. If no type is provided, use the algebra's own. """
+        """
+        Cast to `MVType`, defaulting to the algebra's multivector type.
+        The source layout must already fix each fixed component of
+        `MVType` to the same value.
+        """
         MVType = MVType or self.algebra.mvtype
         if type(self) == MVType:
             return self
-        if (layout := self.type_layout) and layout != self.algebra._type_layouts.get(MVType):  # Types with the same layout hold the same values.
+        target = self.algebra._type_layouts.get(MVType, {})
+        layout = self.type_layout
+        for key, value in target.items():
+            if value is not ... and layout.get(key) != value:
+                raise TypeError(f'{type(self).__name__} does not fix {self.algebra.bin2canon[key]} to {value} as required by {MVType.__name__}.')
+        if layout and layout != target:
             # Sort the layout to canonical order, since a layout may be in whatever order its type likes.
-            layout = {k: layout[k] for k in self.algebra.canon2bin.values() if k in layout}
+            layout = {k: layout[k] for k in self.algebra.canon2bin.values() if k in layout and target.get(k, ...) is ...}
             keysvalues = tuple((k, v if v != ... else getattr(self, self.algebra.bin2canon[k]))
                                for k, v in layout.items() if k in self.keys() or v != ...)
             keys, values = zip(*keysvalues) if keysvalues else ((), [])
@@ -851,6 +888,7 @@ class MultiVector(metaclass=MultiVectorType):
     def __rand__(self, other):
         return self.algebra.rp(other, self)
 
+    @composite
     def __pow__(self, power, modulo=None):
         # TODO: this should also be taken care of via codegen, but for now this workaround is ok.
         if power == 0:
@@ -889,33 +927,21 @@ class MultiVector(metaclass=MultiVectorType):
         return self.algebra.outertan(self)
 
     # TODO: perhaps exp should a function not a method?
+    @composite
     def exp(self: "Bivector", cosh=None, sinhc=None, sqrt=None) -> "Bireflection":
         r"""
         Calculate the exponential of simple bivectors, meaning a bivector that squares to a scalar.
         Works for python numbers, for symbolic expressions using sympy, and for arrays that implement :code:`__array_namespace__` of the array API standard, such as numpy and jax arrays.
-        For other coefficients, or for more control, it is possible to explicitly provide a `cosh`, `sinhc`, and `sqrt` function.
-        If you provide one, you must provide all.
+        To provide your own implementation, overwrite :ref:`stumpff <geom_funcs:Elementary functions>`.
 
         Each element of an array gets the formula that fits its square, and the coefficients keep their dtype, be it real or complex.
         A :code:`NotImplementedError` is raised for a bivector that is not simple.
 
-        The argument to `sqrt` is the scalar :math:`s = \langle x^2 \rangle_0`, while the input to the
-        `cosh` and `sinhc` functions is the output of the sqrt function applied to :math:`s`.
-
-        For example, for a simple rotation `kingdon`'s implementation is equivalent to
-
-        .. code-block ::
-
-            alg = Algebra(2)
-            x = alg.bivector(e12=1)
-            x.exp(
-                cosh=np.cos,
-                sinhc=lambda l: np.sinc(l / np.pi),
-                sqrt=lambda s: (-s)**0.5,
-            )
+        The `cosh`, `sinhc` and `sqrt` arguments are deprecated.
         """
         square = _simple_square(self)
         if all(f is not None for f in (cosh, sinhc, sqrt)):
+            warnings.warn('The cosh, sinhc and sqrt arguments of exp are deprecated; register a stumpff implementation with Algebra(namespace=...) instead.', FutureWarning, stacklevel=2)
             length = sqrt(square)
             return self * sinhc(length) + cosh(length)
 
@@ -923,47 +949,25 @@ class MultiVector(metaclass=MultiVectorType):
             # Adding the blade rather than the number 1 lets the algebra find the type of the result, e.g. a Translation.
             return self + self.algebra.blades.e
 
-        if self.issymbolic:
-            # sin(x)/x rather than sinc, which sympy can not simplify away when taking the logarithm of the result.
-            length = (-square) ** sp.S.Half
-            return self * sp.Piecewise((1, sp.Eq(square, 0)), (sp.sin(length) / length, True)) + sp.cos(length)
+        # Functions of the square rather than of its root, which would divide by zero in derivatives at zero angle.
+        stumpff = _functions(self, square)['stumpff']
+        return self * self.algebra.scalar([stumpff(-square, 1)]) + self.algebra.scalar([stumpff(-square, 0)])
 
-        xp, zero, hyperbolic, length = _branches(square)
-        # Zero for rotations, whose cosh would overflow for large angles.
-        hyperbolic_length = xp.where(hyperbolic, length, 0)
-        c = xp.where(hyperbolic, xp.cosh(hyperbolic_length), xp.cos(length))
-        s = xp.where(hyperbolic, xp.sinh(hyperbolic_length), xp.sin(length)) / length
-        return self * xp.where(zero, 1, s) + xp.where(zero, 1, c)
-
+    @composite
     def log(self: "Bireflection", atanh=None, sqrt=None) -> "Bivector":
         r"""
         Calculate the principal logarithm of a simple rotor.
 
-        For :math:`R = c + V`, where :math:`V^2` is scalar, rotations use :math:`V\,\operatorname{atan2}(\sqrt{-V^2}, c)/\sqrt{-V^2}`.
-        Boosts and dilations use :math:`V\,\operatorname{atanh}(\sqrt{V^2}/c)/\sqrt{V^2}`, and translations give :math:`V/c`.
+        For :math:`R = c + V`, where :math:`V^2` is scalar, rotations give :math:`V\,\operatorname{atan2}(\sqrt{-V^2}, c)/\sqrt{-V^2}`.
+        Boosts and dilations give :math:`V\,\operatorname{atanh}(\sqrt{V^2}/c)/\sqrt{V^2}`, and translations give :math:`V/c`.
         Positive scalar rescaling leaves the result unchanged.
+        To provide your own implementation, overwrite :ref:`atan2c <geom_funcs:Elementary functions>`.
 
         Rotation logarithms have magnitude at most :math:`\pi`; whole windings cannot be recovered.
         For boosts, dilations and translations :math:`R` and :math:`-R` have the same logarithm, and where :math:`V^2 > c^2` the result is :code:`nan`.
         As for :meth:`exp`, a :code:`NotImplementedError` is raised when :math:`V` is not simple, or when :math:`R` has grades other than 0 and 2.
 
-        It is possible to explicitly provide an `atanh` and `sqrt` function.
-        If you provide one, you must provide both.
-        The argument to `sqrt` is the scalar :math:`s = \langle V^2 \rangle_0`. With :code:`l = sqrt(s)` and the norm :code:`r = (c*c - s) ** 0.5`,
-        the logarithm is the half-angle formula :code:`V * 2 * atanh(l / (r + c)) / l`, which covers rotations up to :math:`\pi` without a two-argument inverse.
-        Just as :meth:`exp` takes `cos` as `cosh` for a rotation, `log` takes `atan` as `atanh`.
-        Since :code:`l` is zero for a translation, the provided functions can not give its logarithm.
-
-        For example, for a simple rotation `kingdon`'s implementation is equivalent to
-
-        .. code-block ::
-
-            alg = Algebra(2)
-            R = alg.bivector(e12=1).exp()
-            R.log(
-                atanh=np.arctan,
-                sqrt=lambda s: (-s)**0.5,
-            )
+        The `atanh` and `sqrt` arguments are deprecated.
 
         See Graded Symmetry Groups: Plane and Simple, section 9.3:
         https://arxiv.org/html/2107.03771v1#S9.SS3
@@ -973,32 +977,17 @@ class MultiVector(metaclass=MultiVectorType):
         bivector = self.grade(2)
         square, scalar = _simple_square(bivector), self.e
         if atanh is not None and sqrt is not None:
+            warnings.warn('The atanh and sqrt arguments of log are deprecated; register an atan2c implementation with Algebra(namespace=...) instead.', FutureWarning, stacklevel=2)
             length = sqrt(square)
             # Not the given sqrt, which can flip the sign of its argument.
             norm = (scalar * scalar - square) ** 0.5
             return bivector * (2 * atanh(length / (norm + scalar)) / length)
 
-        if self.issymbolic:
-            square = sp.sympify(square)
-            if square == 0:
-                return bivector / scalar
-            length = abs(square) ** sp.S.Half
-            # Written as a logarithm of exponentials atanh simplifies, such that the logarithm of a symbolic boost gives back its bivector.
-            return bivector * sp.Piecewise((1 / scalar, sp.Eq(square, 0)),
-                                           (sp.atanh(length / scalar).rewrite(sp.log).rewrite(sp.exp).simplify() / length, square > 0),
-                                           (sp.atan2(length, scalar) / length, True))
+        if isinstance(square, Number) and square == 0:
+            # Dividing by c, rather than multiplying by the 1/c of atan2c, keeps a translation with integer coefficients exact.
+            return bivector / scalar
 
-        # Adding zero times the other gives a python number the shape, dtype and device of an array next to it.
-        square, scalar = square + 0 * scalar, scalar + 0 * square
-        xp, zero, hyperbolic, length = _branches(square)
-        ratio = xp.where(hyperbolic, length, 0) / xp.where(hyperbolic, scalar, 1)
-        # atan2(l, c) as 2 atan(l / (r + c)) with r the norm, since atan2 does not take complex numbers.
-        # For a negative c the equal 2 atan((r - c) / l) avoids the cancellation in r + c.
-        norm = xp.sqrt(scalar * scalar + length * length)
-        positive = scalar == xp.abs(scalar)
-        half_angle = xp.where(positive, length / (norm + xp.where(positive, scalar, norm)), (norm - scalar) / length)
-        angle = xp.where(hyperbolic, xp.atanh(ratio), 2 * xp.atan(half_angle))
-        return bivector * (xp.where(zero, 1, angle / length) / xp.where(zero, scalar, 1))
+        return bivector * self.algebra.scalar([_functions(self, square, scalar)['atan2c'](-square, scalar, 0)])
 
     def polarity(self):
         """ Polarity dual, see :meth:`dual`. """
@@ -1016,6 +1005,7 @@ class MultiVector(metaclass=MultiVectorType):
         """ Inverse of :meth:`hodge`. """
         return self.algebra.unhodge(self)
 
+    @composite
     def dual(self, kind='auto'):
         """
         Compute the dual of `self`. There are three different kinds of duality in common usage.
@@ -1040,6 +1030,7 @@ class MultiVector(metaclass=MultiVectorType):
         else:
             raise ValueError(f'No dual found for kind={kind}.')
 
+    @composite
     def undual(self, kind='auto'):
         """
         Compute the undual of `self`. See :class:`~kingdon.multivector.MultiVector.dual` for more information.
@@ -1215,31 +1206,18 @@ def _simple_square(x):
     return square.e
 
 
-def _branches(square):
-    r"""
-    The array namespace of `square`, where it is zero, where it is a positive real number, and the length :math:`\sqrt{\pm s}`, which is real for a real `square`.
-    Zeros are replaced by one before taking the root, so that no element gives a nan or inf in a branch of :code:`where` that is not selected,
-    since the backend evaluates both branches, and so does its gradient.
+def _functions(x, *coefficients):
     """
-    xp = _namespace(square)
-    zero = square == 0
-    # Comparing to the absolute value rather than ordering also finds the positive reals among complex numbers.
-    hyperbolic = (square != 0) & (square == xp.abs(square))
-    length = xp.sqrt(xp.where(zero, 1, xp.where(hyperbolic, square, -square)))
-    return xp, zero, hyperbolic, length
+    Return where :meth:`MultiVector.exp` and :meth:`MultiVector.log` of
+    `x` get functions such as cos and sqrt from, to apply them to
+    `coefficients`.
 
-
-def _namespace(x):
-    """ The namespace with the array API functions for `x`. """
-    if isinstance(x, Number):
-        # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
-        return SimpleNamespace(
-            where=lambda condition, a, b: a if condition else b, abs=abs, sqrt=lambda x: x ** 0.5,
-            cos=np.cos, sin=np.sin, cosh=np.cosh, sinh=np.sinh, atanh=np.arctanh, atan=np.arctan,
-        )
-    if hasattr(x, '__array_namespace__'):
-        return x.__array_namespace__()
-    raise TypeError(f'{type(x).__name__} does not implement __array_namespace__ of the array API standard, so its functions are unknown. Provide them instead, see the docstring.')
+    If any of `coefficients` is a RationalPolynomial or a hyper-dual
+    number, return the elementary functions of the algebra of `x`, so
+    that codegen builds code. Otherwise return the runtime
+    implementations in the namespace of the algebra.
+    """
+    return x.algebra.elementary if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients) else x.algebra.namespace
 
 
 def _union_keys(mvs: list[MultiVector]) -> tuple[int, ...]:

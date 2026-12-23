@@ -4,7 +4,9 @@ import math
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from fractions import Fraction
+from numbers import Number
 
+import sympy
 from sympy import Mul, Add, Symbol
 
 from kingdon.reductions import power_supply, tree_sum
@@ -636,6 +638,8 @@ class Polynomial:
         def _to_sym(s):
             if isinstance(s, (list, tuple)):
                 return Polynomial(s).tosympy()
+            if isinstance(s, ElementaryFunction):
+                return getattr(sympy, s.name)(*(arg.tosympy() for arg in s.args), *s.params)
             return Symbol(s) if isinstance(s, str) else s
         preprocessed = (monomial if len(monomial) == 1 else monomial[1:] if monomial[0] == 1 else monomial
                         for monomial in self.args)
@@ -661,9 +665,10 @@ class Polynomial:
         keys ('x', 'x') and (), with Polynomial values a + b and c.
         """
         collected = {}
+        chosen = lambda f: f in symbols or isinstance(f, ElementaryFunction) and f.depends_on(symbols)
         for coeff, *factors in self.args:
-            monomial = tuple(f for f in factors if f in symbols)
-            collected[monomial] = collected.get(monomial, 0) + self.__class__([[coeff, *(f for f in factors if f not in symbols)]])
+            monomial = tuple(f for f in factors if chosen(f))
+            collected[monomial] = collected.get(monomial, 0) + self.__class__([[coeff, *(f for f in factors if not chosen(f))]])
         return collected
 
     def extract_coefficients(self, symbols: Collection[str],
@@ -678,7 +683,7 @@ class Polynomial:
         For example, if name_for represents a + b by K0, extracting in
         {'x', 'y'} rewrites a*x + b*x + 2*y as K0*x + 2*y.
         """
-        return _replace_coefficients(self.collect(symbols), name_for)
+        return _replace_coefficients(self.collect(symbols), symbols, name_for)
 
     def diff(self, var):
         """Differentiate with respect to var (string or Polynomial.fromname(string))."""
@@ -739,6 +744,8 @@ class RationalPolynomial:
         return hash((self.numer, self.denom))
 
     def __add__(self, other):
+        if not isinstance(other, (RationalPolynomial, Number)):
+            return NotImplemented
         if not isinstance(other, self.__class__):
             other = self.__class__(other)
 
@@ -762,6 +769,8 @@ class RationalPolynomial:
         return self.__add__(other)
 
     def __mul__(self, other):
+        if not isinstance(other, (RationalPolynomial, Number)):
+            return NotImplemented
         if not isinstance(other, self.__class__):
             other = self.__class__([[other]])
 
@@ -800,6 +809,8 @@ class RationalPolynomial:
         return self.__class__(self.denom, self.numer)
 
     def __truediv__(self, other):
+        if not isinstance(other, (RationalPolynomial, Number)):
+            return NotImplemented
         if isinstance(other, self.__class__):
             return self * other.inv()
         return self.__class__(self.numer / other, self.denom)
@@ -824,7 +835,7 @@ class RationalPolynomial:
             *_, last = power_supply(self, -power)
             return 1 / last
         if power == 0.5:
-            return self.fromname(f'{self}**0.5')
+            return sqrt(self)
         *_, last = power_supply(self, power)
         return last
 
@@ -858,12 +869,23 @@ class RationalPolynomial:
         """
         denominator = self.denom.collect(symbols)
         if denominator.keys() <= {()}:
-            return RationalPolynomial(_replace_coefficients(self.numer.collect(symbols), name_for, self.denom))
+            return RationalPolynomial(_replace_coefficients(self.numer.collect(symbols), symbols, name_for, self.denom))
         return RationalPolynomial(self.numer.extract_coefficients(symbols, name_for),
-                                  _replace_coefficients(denominator, name_for))
+                                  _replace_coefficients(denominator, symbols, name_for))
 
     def diff(self, var):
-        """Differentiate with respect to var (string or Polynomial.fromname(string))."""
+        """Differentiate with respect to var (string or Polynomial.fromname(string)).
+
+        Elementary functions contribute by the chain rule.
+        """
+        return sum((self._partial(f) * f.diff(var) for f in self.elementary_functions()), self._partial(var))
+
+    def elementary_functions(self) -> set["ElementaryFunction"]:
+        """ The elementary functions among the factors of this ratio, not those inside their arguments. """
+        return {f for polynomial in (self.numer, self.denom) for _, *factors in polynomial.args for f in factors if isinstance(f, ElementaryFunction)}
+
+    def _partial(self, var):
+        """ The derivative by var with every other factor held fixed, elementary functions included. """
         f, g = self.numer, self.denom
         fp = f.diff(var)
         gp = g.diff(var)
@@ -877,7 +899,75 @@ class RationalPolynomial:
         return self.numer.__bool__()
 
 
+class ElementaryFunction(str):
+    """A symbol whose value is an elementary function of rational
+    polynomials, such as cos(x1).
+
+    It is a factor of a monomial like any other symbol, and knows its
+    partial derivatives, so it differentiates by the chain rule. The
+    params are constants of a family of functions, such as the order k
+    of stumpff(x, k), and are written into the generated code.
+    """
+    def __new__(cls, name: str, args: tuple[RationalPolynomial, ...], partials: tuple[Callable, ...], params: tuple = ()):
+        self = super().__new__(cls, f"{name}({', '.join([*map(str, args), *map(repr, params)])})")
+        self.name, self.args, self.partials, self.params = name, args, partials, params
+        return self
+
+    def __getnewargs__(self):
+        return self.name, self.args, self.partials, self.params
+
+    def diff(self, var) -> RationalPolynomial:
+        """ Differentiate with respect to var by the chain rule. """
+        return sum(partial(*self.args, *self.params) * arg.diff(var) for partial, arg in zip(self.partials, self.args))
+
+    def depends_on(self, symbols: Collection[str]) -> bool:
+        """ Whether an argument contains any of the symbols, also inside nested elementary functions. """
+        return any(f in symbols or isinstance(f, ElementaryFunction) and f.depends_on(symbols)
+                   for arg in self.args for polynomial in (arg.numer, arg.denom) for _, *factors in polynomial.args for f in factors)
+
+
+def elementary_function(name: str, *partials: Callable) -> Callable:
+    """Make an elementary function from its name and its partial
+    derivatives, one for each variable argument.
+
+    The partial derivatives are written in terms of other elementary
+    functions, as in cos = elementary_function('cos', lambda x: -sin(x)).
+    On rational polynomials the function gives an
+    :class:`ElementaryFunction`, which generated code looks up by name
+    in the algebra's namespace. Given a multivector argument, it leaves
+    evaluation to that multivector's algebra, which differentiates it if
+    the algebra holds hyper-dual numbers. Without partial derivatives it
+    takes one variable argument, but can not be differentiated.
+
+    Arguments after the variable ones are constants that select a
+    member of a family, as in stumpff(x, k), and are passed on to the
+    partial derivatives, as in
+    lambda x, k: (k * stumpff(x, k + 2) - stumpff(x, k + 1)) / 2.
+    """
+    def missing(*args):
+        raise TypeError(f'The elementary function {name} has no derivative; register one with alg.elementary({name!r}, derivative).')
+    partials = partials or (missing,)
+
+    def function(*args):
+        args, params = args[:len(partials)], args[len(partials):]
+        algebra = next((x.algebra for x in args if hasattr(x, 'algebra')), None)
+        if algebra is not None:
+            return algebra._apply_elementary_function(function, partials, args, params)
+        args = tuple(x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x)) for x in args)
+        return RationalPolynomial.fromname(ElementaryFunction(name, args, partials, params))
+    function.__name__ = function.__qualname__ = name
+    return function
+
+
+cos = elementary_function('cos', lambda x: -sin(x))
+sin = elementary_function('sin', lambda x: cos(x))
+sqrt = elementary_function('sqrt', lambda x: 1 / (2 * sqrt(x)))
+stumpff = elementary_function('stumpff', lambda z, k: (k * stumpff(z, k + 2) - stumpff(z, k + 1)) / 2)
+atan2c = elementary_function('atan2c', lambda z, c, k: atan2c(z, c, k + 1), lambda z, c, k: (-1) ** (k + 1) * math.factorial(k) / (z + c * c) ** (k + 1))
+
+
 def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
+                          symbols: Collection[str],
                           name_for: Callable[[RationalPolynomial], Polynomial],
                           denom: Polynomial | None = None) -> Polynomial:
     if denom is None:
@@ -886,7 +976,9 @@ def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
     for monomial, coefficient in collected.items():
         if coefficient and (denom != 1 or any(len(term) > 1 for term in coefficient.args)):
             coefficient = name_for(RationalPolynomial(coefficient, denom))
-        result += coefficient * Polynomial([[1, *monomial]])
+        # The coefficients inside the arguments of an elementary function get names too, or the code that applies them could not see them.
+        monomial = [ElementaryFunction(f.name, tuple(arg.extract_coefficients(symbols, name_for) for arg in f.args), f.partials, f.params) if isinstance(f, ElementaryFunction) else f for f in monomial]
+        result += coefficient * Polynomial([[1, *sorted(monomial)]])
     return result
 
 
@@ -906,10 +998,9 @@ def extract_coefficients(
     names: dict[RationalPolynomial, str] = {}
 
     def name_for(coefficient: RationalPolynomial) -> Polynomial:
-        sign = -1 if coefficient.numer.args[0][0] < 0 else 1
-        key = -coefficient if sign < 0 else coefficient
-        name = names.setdefault(key, f'{prefix}{len(names)}')
-        return Polynomial([[sign, name]])
+        if coefficient not in names and -coefficient in names:
+            return Polynomial([[-1, names[-coefficient]]])
+        return Polynomial([[1, names.setdefault(coefficient, f'{prefix}{len(names)}')]])
 
     rewritten = []
     for expr in exprs:

@@ -4,10 +4,10 @@ import operator
 import re
 from itertools import product
 from functools import partial, reduce, cached_property
-from collections import Counter
+from collections import ChainMap, Counter
 from dataclasses import dataclass, field, fields, InitVar
 from collections.abc import Mapping, Callable
-from types import new_class
+from types import ModuleType, new_class
 import warnings
 
 import sympy
@@ -17,8 +17,11 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor
-from kingdon.polynomial import RationalPolynomial
+from kingdon.derivative import DifferentialOperator
+from kingdon.operator_dict import AlgebraError, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
+from kingdon.taperecorder import TapeRecorder
+from kingdon.polynomial import RationalPolynomial, elementary_function, cos, sin, sqrt, stumpff, atan2c
+from kingdon.elementary_function import NAMESPACE, values_asarray
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
     MultiVector, MultiVectorType,
@@ -26,11 +29,29 @@ from kingdon.multivector import (
     Bireflection, # compositions
     Direction, EVector, UPoint, Point, Translation,  # PGA Types.
 )
-from kingdon.codegen import resolve_layout, CompiledExpression, lambdify
+from kingdon.codegen import resolve_layout, CompiledExpression, lambdify, returning_constants_by_name
 
 operation_field = partial(field, default_factory=dict, init=False, repr=False, compare=False)
 
 KVECTORS = [Scalar, Vector, Bivector, Trivector, Quadvector, Pentavector, Hexavector, Heptavector, Octovector]
+
+
+class ElementaryFunctions(dict):
+    """The elementary functions of an algebra, by name, for use inside
+    geometric functions. Calling it registers one, as in
+    alg.elementary('cos', lambda x: -alg.elementary.sin(x)) with one partial
+    derivative for each variable argument, and
+    attribute access looks one up, as in alg.elementary.cos.
+    """
+    def __call__(self, name: str, *partials: Callable) -> Callable:
+        self[name] = elementary_function(name, *partials)
+        return self[name]
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(f'No elementary function {name} is registered.') from None
 
 
 @dataclass
@@ -64,14 +85,17 @@ class Algebra:
         printing into a python function slower.
     :param wrapper: A function that is always applied to the generated functions as a decorator. For example,
         using :code:`numba.njit` as a wrapper will ensure that all kingdon code is jitted using numba.
-    :param values_asarray: An array construction function that is always applied to values of a multivector upon
-        creation of a new mv. For example, this could be :code:`numpy.array` or :code:`torch.asarray` to ensure
-        that mv's are always your favorite arrays.
+    :param values_asarray: How to collect multivector coefficients.
+        Defaults to stacking them with the supplied array namespace,
+        or :code:`list` without one.
     :param symbolcls: The symbol class used for symbolic multivectors. By default, this :class:`sympy.core.symbol.Symbol`.
     :param codegen_symbolcls: The symbol class used during codegen. By default, this is our own fast
         :class:`~kingdon.polynomial.RationalPolynomial` class.
     :param lambdifier: The function that turns the symbolic expressions of an operation into a python function.
         Defaults to :func:`~kingdon.codegen.lambdify`; provide your own to take over code generation entirely.
+    :param namespace: An array library or a mapping of names to runtime
+        implementations of :ref:`elementary functions <geom_funcs:Elementary functions>`.
+        Supplied names override Kingdon's defaults.
     :param simp_func: This function is applied as a filter function to every multivector coefficient.
     :param pretty_blade: character to use for basis blades when pretty printing to string. Default is 𝐞.
     :param large: if true this is considered a large algebra. This means various cashing options are removed to save
@@ -123,7 +147,11 @@ class Algebra:
     outercos: GeometricFunction = operation_field(metadata={'codegen': ops.outercos})
     outertan: GeometricFunction = operation_field(metadata={'codegen': ops.outertan})
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
-    numspace: dict = field(default_factory=dict, repr=False, compare=False)  # Namespace for numerical functions
+    namespace: Mapping | ModuleType | None = field(default=None, repr=False, compare=False)
+    elementary: ElementaryFunctions = field(init=False, repr=False, compare=False)  # The elementary functions for use inside geometric functions, see __post_init__.
+    # The names generated code sees when it runs on coefficients, and during the symbolic pass of another geometric function, see :meth:`_define`.
+    _runtime_names: ChainMap = field(init=False, repr=False, compare=False)
+    _codegen_names: ChainMap = field(init=False, repr=False, compare=False)
     _evaluation_extensors: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation extensors, one per output and input types, see :meth:`_evaluation_extensor`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
@@ -152,7 +180,7 @@ class Algebra:
     # Wrapper function applied to the codegen generated functions.
     wrapper: Callable = field(default=None, repr=False, compare=False)
     # Constructor to be called on the values upon mv creation.
-    values_asarray: Callable = field(default=list, repr=False, compare=False)
+    values_asarray: Callable | None = field(default=None, repr=False, compare=False)
 
     # This simplify func is applied to every component after a symbolic expression is called, to simplify and filter by.
     simp_func: Callable = field(default=lambda v: v if not isinstance(v, sympy.Expr) else sympy.simplify(sympy.expand(v)), repr=False, compare=False)
@@ -166,8 +194,16 @@ class Algebra:
             warnings.warn("The graded argument has been renamed to full_layout.", FutureWarning, stacklevel=2)
             self.full_layout = graded
 
+        overrides = self.namespace
+        if overrides is not None and not isinstance(overrides, Mapping):
+            overrides = {name: value for name, value in vars(overrides).items() if not name.startswith('_')}
+        self.namespace = {**NAMESPACE, **(overrides or {})}
+        if self.values_asarray is None:
+            self.values_asarray = partial(values_asarray, xp=self.namespace) if 'stack' in self.namespace else (overrides or {}).get('asarray', list)
+        self.elementary = ElementaryFunctions(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
+        self._runtime_names, self._codegen_names = ChainMap({}, self.namespace), ChainMap({}, self.elementary)
         if self.lambdifier is None:
-            self.lambdifier = lambdify
+            self.lambdifier = partial(lambdify, namespace=self._runtime_names)
 
         if self.signature is not None:
             counts = Counter(self.signature)
@@ -229,7 +265,7 @@ class Algebra:
         for f in fields(self):
             if 'codegen' in f.metadata:
                 op_dict = OperatorDict(name=f.name, algebra=self, codegen=f.metadata['codegen'], **code_generator)
-                op = GeometricFunction(op_dict, accepts_geometric_functions=hasattr(GeometricFunction, f.name))
+                op = GeometricFunction(op_dict)
                 self.registry[f.name] = op
                 setattr(self, f.name, op)
 
@@ -344,6 +380,71 @@ class Algebra:
         """
         return [v.inv() for v in self.frame]
 
+    def derivative(self, *arguments) -> DifferentialOperator:
+        """
+        The derivative with respect to one open argument of a geometric
+        function. Pass a multivector type in the position of that
+        argument, :code:`None` in the positions before it. The type sets
+        the derivative: :code:`Vector` gives the vector derivative,
+        :code:`Scalar` the ordinary derivative, and any other type the
+        multivector derivative :math:`\\sum_K e^K \\partial_K` over its
+        blades. Blades without an inverse, those of a degenerate metric,
+        have no reciprocal and are not differentiated along.
+
+        The result is a :class:`~kingdon.derivative.DifferentialOperator`,
+        which acts on a geometric function by a bilinear product::
+
+            >>> alg = Algebra(3)
+            >>> @alg.geometric_function
+            ... def square(x: Vector):
+            ...     return x * x
+            >>> x, a = alg.vector(name='x'), alg.vector(name='a')
+            >>> d = alg.derivative(Vector)
+            >>> print((d * square)(x))
+            (2*x1) 𝐞₁ + (2*x2) 𝐞₂ + (2*x3) 𝐞₃
+            >>> print(((a | d) * square)(x))  # directional derivative
+            (2*a1*x1 + 2*a2*x2 + 2*a3*x3)
+
+        A scalar derivative differentiates a curve::
+
+            >>> @alg.geometric_function
+            ... def curve(t: Scalar):
+            ...     return t * t * alg.blades.e1
+            >>> print((alg.derivative(Scalar) * curve)(3))
+            6 𝐞₁
+
+        To differentiate a later argument, select it by position::
+
+            >>> @alg.geometric_function
+            ... def product(x: Vector, y: Vector):
+            ...     return x * y
+            >>> print((alg.derivative(None, Vector) * product)(x, a))
+            (-x1) 𝐞₁ + (-x2) 𝐞₂ + (-x3) 𝐞₃
+
+        Passing a value instead of a type differentiates its type and
+        evaluates at that value::
+
+            >>> print(alg.derivative(x) * square)
+            (2*x1) 𝐞₁ + (2*x2) 𝐞₂ + (2*x3) 𝐞₃
+        """
+        selected = [(i, arg) for i, arg in enumerate(arguments) if arg is not None]
+        if len(selected) != 1:
+            raise TypeError('Select one argument to differentiate.')
+        (position, argument), = selected
+        value = argument if isinstance(argument, (MultiVector, TapeRecorder)) else None
+        if value is not None:
+            if value.algebra != self:
+                raise AlgebraError('The derivative and its argument belong to different algebras.')
+            argument = value.mvtype if isinstance(value, TapeRecorder) else type(value)
+        if not isinstance(argument, MultiVectorType):
+            raise TypeError('The selected derivative argument must be a multivector or a multivector type.')
+        return DifferentialOperator(self._derivative(argument), (position,), value)
+
+    @cached_property
+    def _derivative(self) -> GeometricFunction:
+        """ The function of a derivative: its placeholder, which a type hint selects the blades of. """
+        return _geometric_function_of(self, '∂', lambda v: v, [self.mvtype])
+
     def _compute_sign(self, bin_pair: tuple[int, int]):
         """ Computes the sign between two basis blades in binary rep. """
         I, J = bin_pair
@@ -369,6 +470,23 @@ class Algebra:
                 cayley[eI, eJ] = '0'
         return cayley
 
+    def _define(self, name: str, runtime, codegen) -> str:
+        """
+        Make `runtime` the value of `name` in generated code that runs
+        on coefficients, of any type, and `codegen` its value during the
+        symbolic pass of another geometric function, and return the
+        name used. If `name` already means something else, a number is
+        appended to it. Defining the same `runtime` under the same
+        `name` again returns that name, so recording a geometric
+        function twice does not store it twice. This is the internal
+        interface through which other kingdon modules add names.
+        """
+        new, i = name, len(self._runtime_names.maps[0])
+        while self._runtime_names.setdefault(new, runtime) is not runtime:
+            new, i = f'{name}{i}', i + 1
+        self._codegen_names[new] = codegen
+        return new
+
     def _evaluation_extensor(self, output: type, inputs: tuple[type]) -> GeometricFunction:
         """
         The evaluation extensor for kernels of the :code:`output` type
@@ -386,9 +504,22 @@ class Algebra:
         warnings.warn("Use @alg.add_operator instead of @alg.register", FutureWarning)
         return self.add_operator(expr, name=name, symbolic=symbolic)
 
-    def add_operator(self, expr=None, /, *, name=None, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+    def add_operator(self, expr=None, /, **kwargs):
         """
-        Add a new operator to the algebra, compiled to optimize its execution times.
+        Create a geometric function from :code:`expr` with
+        :meth:`geometric_function` and its :code:`kwargs`, and add it to the
+        algebra's operator registry under its name.
+        """
+        def wrap(expr):
+            function = self.geometric_function(expr, **kwargs)
+            self.registry[function.operator_dict.name] = function
+            return function
+
+        return wrap if expr is None else wrap(expr)
+
+    def geometric_function(self, expr=None, /, *, name=None, symbolic=False, codegen_symbolcls=None, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs):
+        """
+        Create a geometric function, compiled to optimize its execution times.
         The function must accept multivectors as input arguments and is assumed to either
         return a single multivector or to :code:`set` one of the input multivectors.
 
@@ -396,15 +527,15 @@ class Algebra:
 
         .. code-block ::
 
-            @alg.add_operator(symbolic=True)
+            @alg.geometric_function(symbolic=True)
             def proj(a, b):
                 return (a | b) / b
 
-            @alg.add_operator(symbolic=True)
+            @alg.geometric_function(symbolic=True)
             def proj_allocated(a, b, c):
                 c.set((a | b) / b)
 
-            @alg.add_operator(symbolic=True)
+            @alg.geometric_function(symbolic=True)
             def proj(mvs: MultiVector[2]):
                 a, b = mvs
                 return (a | b) / b
@@ -416,10 +547,9 @@ class Algebra:
         Thirdly, using the type annotation `MultiVector[N]` we can signal to compile that the function takes a multivector of shape (:, N).
 
         With default settings (symbolic=False), the decorator will ensure that every GA unary or binary
-        operator is replaced by the corresponding numerical function, and produces
-        numerically much more performant code.
-        However, when `symbolic=True` the expression is symbolically optimized before being turned
-        into a numerical function.
+        operator is replaced by the code compiled for it, and produces
+        much more performant code.
+        However, when `symbolic=True` the expression is symbolically optimized before being compiled.
         This typically results in even more performant code, at the expense of extra cost for the first execution.
 
         :param expr: Python function of a valid kingdon GA expression.
@@ -441,27 +571,22 @@ class Algebra:
         """
         inspect.signature(lambdifier or self.lambdifier).bind_partial(**lambdifier_kwargs)
 
-        def wrap(expr, name=None, symbolic=False):
-            if name is None:
-                name = expr.__name__
+        def wrap(expr):
+            op_name = expr.__name__ if name is None else name
+            codegen = returning_constants_by_name(self, expr)
 
             if not symbolic:
                 if self.large:
                     raise TypeError('A large algebra has no compiled operators to record, use `symbolic=True`.')
-                self.registry[name] = GeometricFunction(OperatorDict(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
+                function = GeometricFunction(OperatorDict(op_name, codegen=codegen, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
             else:
-                self.registry[name] = GeometricFunction(OperatorDict(
-                    name, codegen=expr, algebra=self,
+                function = GeometricFunction(OperatorDict(
+                    op_name, codegen=codegen, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
                     lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs))
-            return self.registry[name]
+            return function
 
-        # See if we are being called as @add_operator or @add_operator()
-        if expr is None:  # Called as @add_operator()
-            return partial(wrap, name=name, symbolic=symbolic)
-
-        # Called as @add_operator
-        return wrap(expr, name=name, symbolic=symbolic)
+        return wrap if expr is None else wrap(expr)
 
     def compile(self, expr=None, /, *mvs, symbolic=True, lambdifier=None, wrapper=None, values_asarray=None, **lambdifier_kwargs) -> CompiledExpression:
         """

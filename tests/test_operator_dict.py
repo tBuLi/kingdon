@@ -270,8 +270,8 @@ def test_codegen_lambdifier_kwargs(codegen_symbolcls):
         return x*y
     res = my_gp(x, y)
     assert res == x*y
-    assert my_gp.operator.lambdifier_kwargs == {'printer': my_printer, 'func_printer': my_func_printer}
-    assert my_gp.operator.wrapper == my_wrapper
+    assert my_gp.operator_dict.lambdifier_kwargs == {'printer': my_printer, 'func_printer': my_func_printer}
+    assert my_gp.operator_dict.wrapper == my_wrapper
 
 
 def test_lambdifier_sympy():

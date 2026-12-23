@@ -6,37 +6,22 @@ from functools import partial
 import einops
 import numpy as np
 import pytest
-from array_api_compat import (array_namespace, is_array_api_obj, is_cupy_array,
+from array_api_compat import (is_array_api_obj, is_cupy_array,
                               is_numpy_namespace, is_torch_namespace)
 from einops import rearrange, reduce, repeat, pack, unpack, einsum, asnumpy, parse_shape
 from einops.tests import FLOAT_REDUCTIONS
 from einops.tests.test_layers import rearrangement_patterns, reduction_patterns
 
-from kingdon import Algebra, MultiVector, stack
+from kingdon import Algebra, MultiVector, Vector, stack
 import kingdon.einops_backend  # noqa: F401  # registers KingdonBackend with einops. Do not remove.
 
 # A small algebra used throughout these tests.
 alg = Algebra(2)  # 4 blades: e, e1, e2, e12
 KEYS = tuple(alg.canon2bin.values())
 
-# The array libraries these tests run against: those that einops has a backend for and that
-# array-api-compat can wrap into an array API namespace. Any that is not installed is skipped.
-ARRAY_LIBS = {'numpy': 'numpy', 'torch': 'torch', 'jax': 'jax.numpy', 'cupy': 'cupy'}
-
 # Stacking arrays of different shapes into one array is an error, which numpy, jax and cupy
 # spell as a ValueError but torch as a RuntimeError.
 STACK_ERRORS = (ValueError, RuntimeError)
-
-
-@pytest.fixture(params=list(ARRAY_LIBS))
-def xp(request):
-    """ The array API namespace to run a test with, skipped when its library is not installed. """
-    lib = pytest.importorskip(ARRAY_LIBS[request.param])
-    if request.param == 'jax':
-        # Without x64 mode jax silently turns float64 into float32, which is too coarse for the tests that ask for float64.
-        import jax
-        jax.config.update('jax_enable_x64', True)
-    return array_namespace(lib.empty(0))
 
 
 def to_numpy(x):
@@ -90,6 +75,7 @@ def test_equality(xp):
     assert x != alg.vector(e1=values[0])
     assert alg.vector(e1=values[0], e2=0 * values[1]) == alg.vector(e1=values[0])
     assert x != 1
+    assert alg.scalar(e=values[0]) == values[0]
 
 
 def test_hash(xp):
@@ -208,14 +194,27 @@ def test_exp_log_gradients():
 
 
 def test_exp_without_array_namespace():
-    """ Arrays without __array_namespace__, such as torch tensors, need to be given the functions. """
+    """ Arrays without __array_namespace__, such as torch tensors, need implementations registered in the namespace. """
     torch = pytest.importorskip('torch')
     angles = torch.tensor([-0.8, 0., 0.4], dtype=torch.float64)
-    bivectors = Algebra(2).bivector(angles[None, :])
-    with pytest.raises(TypeError, match='__array_namespace__'):
-        bivectors.exp()
-    rotors = bivectors.exp(cosh=torch.cos, sinhc=lambda l: torch.sinc(l / math.pi), sqrt=lambda s: (-s) ** 0.5)
+    with pytest.raises(TypeError, match='namespace'):
+        Algebra(2).bivector(angles[None, :]).exp()
+    stumpff = lambda z, k: torch.cos(z.sqrt()) if k == 0 else torch.sinc(z.sqrt() / math.pi)
+    rotors = Algebra(2, namespace={'stumpff': stumpff}).bivector(angles[None, :]).exp()
     assert allclose(rotors.e, torch.cos(angles))
+
+
+def test_elementary_functions_use_the_array_namespace():
+    """ The default elementary functions keep jax arrays jax arrays, so code that calls them can be traced. """
+    jax = pytest.importorskip('jax')
+    algebra = Algebra(2)
+
+    @algebra.geometric_function(symbolic=True)
+    def f(x: Vector):
+        return algebra.scalar([algebra.elementary.cos((x | algebra.blades.e1).e)])
+
+    angles = jax.numpy.asarray([-0.8, 0., 0.4])
+    assert allclose(jax.jit(lambda a: f(algebra.vector([a, 0 * a])).e)(angles), jax.numpy.cos(angles))
 
 
 def values_asarray(xp, values, broadcast=False):

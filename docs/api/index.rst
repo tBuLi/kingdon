@@ -17,8 +17,10 @@ API Reference
    :maxdepth: 1
 
    operators
+   derivative
    reductions
    matrixreps
+   linalg
 
 .. toctree::
    :caption: Visualization
@@ -38,5 +40,6 @@ API Reference
    :maxdepth: 1
 
    codegen
+   elementary_function
    polynomial
    taperecorder
