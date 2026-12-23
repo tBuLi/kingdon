@@ -512,7 +512,7 @@ class Algebra:
         """
         def wrap(expr):
             function = self.geometric_function(expr, **kwargs)
-            self.registry[function.operator.name] = function
+            self.registry[function.operator_dict.name] = function
             return function
 
         return wrap if expr is None else wrap(expr)

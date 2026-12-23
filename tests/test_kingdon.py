@@ -978,9 +978,9 @@ def test_compile_basics(symbolic):
         uv = add(u, v)
         return square(uv) + double(u)
 
-    assert square(u) == square.operator.codegen(u)
-    assert double(u) == double.operator.codegen(u)
-    assert add(u, v) == add.operator.codegen(u, v)
+    assert square(u) == square.operator_dict.codegen(u)
+    assert double(u) == double.operator_dict.codegen(u)
+    assert add(u, v) == add.operator_dict.codegen(u, v)
     assert grade_select(u) == u.grade(1, 2)
     assert not (coupled(u, v) - ((u + v) ** 2 + 2 * u))
 

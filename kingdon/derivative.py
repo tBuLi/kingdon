@@ -69,7 +69,7 @@ class DifferentialOperator:
         :math:`\\partial_{p,k}` is the partial along coordinate :math:`k`
         of open argument :math:`p`.
         """
-        mvs = _symbolic_mvs(self.function.operator, *_declared_inputs(self.function), RationalPolynomial.fromname)
+        mvs = _symbolic_mvs(self.function.operator_dict, *_declared_inputs(self.function), RationalPolynomial.fromname)
         return self._symbolic(mvs[i] for i in self.function._curried_arguments)
 
     @property
@@ -87,7 +87,7 @@ class DifferentialOperator:
             terms = (ops.dict_to_multivector({k: v * RationalPolynomial.fromname(self._partial(p, key)) for k, v in algebra.blades[algebra.bin2canon[key]].inv().items()}, algebra)
                      for key in mvtype.sanitize_keys_grades(algebra, full_layout=False))
             placeholders.append(reduce(ops.add, terms, ops.dict_to_multivector({}, algebra)))
-        return self.function.operator.codegen(*_with_curried(self.function, placeholders, lambda _: next(curried)))
+        return self.function.operator_dict.codegen(*_with_curried(self.function, placeholders, lambda _: next(curried)))
 
     def _partial(self, p, key) -> str:
         """ The name of the partial symbol along vector :code:`key` of open argument :code:`p`. """
@@ -117,13 +117,13 @@ class DifferentialOperator:
             applied = replace(self, value=None)._apply(f, product, right)
             # A field is constant in an absent argument, so its value leaves the open arguments intact.
             return applied if self.positions[0] >= f.arity else applied(*(None,) * self.positions[0], self.value)
-        algebra, operator, count, function = f.algebra, f.operator, len(f.arguments), self.function
+        algebra, operator, count, function = f.algebra, f.operator_dict, len(f.arguments), self.function
         # A field is constant in an absent argument and along a vector its declared type does not have.
         free = {(p, key) for p, i in enumerate(f._open_positions) for key in f.arguments[i].sanitize_keys_grades(algebra, full_layout=False)}
         operands = _print_template(operator), ''.join(f'{_PARTIAL}{p}' for p in reversed(self.positions))
         template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
         hints = [*operator.codegen_input_types.values(), *(h for h, a in zip(function.codegen_input_types.values(), function.arguments) if not isinstance(a, MultiVectorType))]
-        key = 'derivative', id(function.operator), tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments), self.positions, product, right, tuple((p, f.arguments[p]) for p in f._open_positions)
+        key = 'derivative', id(function.operator_dict), tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments), self.positions, product, right, tuple((p, f.arguments[p]) for p in f._open_positions)
 
         @_cached_geometric_function(f, key, template, hints, (*f.arguments, *function._curried_arguments.values()))
         def derivative(*mvs):
@@ -144,7 +144,7 @@ def _bind_differential_operator(f: GeometricFunction, args):
     another differential operator composes their functions. A bilinear
     product with a geometric function applies the operator to it.
     """
-    product = f.operator.codegen
+    product = f.operator_dict.codegen
     i = next(i for i, arg in enumerate(args) if isinstance(arg, DifferentialOperator))
     if len(args) != 2:
         raise TypeError('A differential operator takes part in binary operations.')
