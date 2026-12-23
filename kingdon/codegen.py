@@ -228,6 +228,7 @@ class SymbolicPass:
     mvtype: MultiVectorType
     res_layout: dict | None
     output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
+    grades: tuple[int, ...]
 
 
 def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
@@ -239,17 +240,15 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     algebra = mvs[0].algebra
     mvs_orig = [copy.deepcopy(mv) for mv in mvs]
 
-    res = codegen(*(mv.asmvtype() for mv in mvs))
-
-    MVType = algebra.mvtype
-    output_mv_idx = None  # If codegen modified one of the mvs using set, this will be the index of the modified mv.
-    res_layout = None
-    if res is None:
+    output = codegen(*(mv.asmvtype() for mv in mvs))
+    if output is None:
+        MVType, res_layout = algebra.mvtype, None
         output_mv_idx = next(i for i, mv in enumerate(mvs) if mv != mvs_orig[i])
-        res = mvs[output_mv_idx]
+        output = res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        res = res.asmvtype()
+        output_mv_idx = None
+        res = output.asmvtype()
         res_layout = _symbolic_layout(res)
         # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
         unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)
@@ -265,7 +264,7 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
             for arg_name, arg in zip(string.ascii_uppercase, mvs)}
     keys = () if output_mv_idx is not None else tuple(res.keys())
-    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx)
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx, output.grades)
 
 
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:

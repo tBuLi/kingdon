@@ -331,7 +331,7 @@ def _factor_code(operator, types, shapes, positions):
     k = _shaped_symbols(operator.algebra, name, Scalar[len(coefficients)], (0,), RationalPolynomial.fromname)
     output = open_output_index(source.output_mv_idx, positions)
     # Tuples keep heterogeneous coefficients and an empty Scalar[0] usable by numerical wrappers.
-    calculate = SymbolicPass(source.name + '_coefficients', held, (0,), (tuple(coefficients),), Scalar, None, None)
+    calculate = SymbolicPass(source.name + '_coefficients', held, (0,), (tuple(coefficients),), Scalar, None, None, (0,))
     apply = replace(source, name=source.name + '_curried', args={name: k.values(), **remaining},
                     exprs=exprs, output_mv_idx=None if output is None else output + 1)
 
@@ -587,8 +587,8 @@ class GeometricFunction:
 
     @property
     def grades(self) -> tuple[int]:
-        """ The grades of the output of a symbolic pass on the whole layouts of the declared types of the open arguments, fixed components included. """
-        return self.operator_dict.codegen(*_symbolic_mvs(self.operator_dict, *_declared_inputs(self), RationalPolynomial.fromname)).grades
+        """Output grades for the declared layouts, fixed components included."""
+        return self.operator_dict.symbolic_pass(*_declared_inputs(self)).grades
 
     @property
     def shape(self) -> Shape:
