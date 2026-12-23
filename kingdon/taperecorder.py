@@ -10,12 +10,36 @@ if TYPE_CHECKING:
 
 @dataclass(init=False)
 class TapeRecorder:
-    #TODO: Create common baseclass for TapeRecorder and Multivector?
     algebra: "Algebra"
     expr: str
     _keys: tuple = field(default_factory=tuple)
     mvtype: MultiVectorType = None  # Defaults to algebra.mvtype, see __new__.
     _shape: tuple = ()
+
+    neg = __neg__ = MultiVector.neg
+    gp = __mul__ = MultiVector.gp
+    __rmul__ = MultiVector.__rmul__
+    sw = __rshift__ = MultiVector.sw
+    __rrshift__ = MultiVector.__rrshift__
+    __lshift__ = MultiVector.__lshift__
+    __rlshift__ = MultiVector.__rlshift__
+    proj = __matmul__ = MultiVector.proj
+    __rmatmul__ = MultiVector.__rmatmul__
+    cp = MultiVector.cp
+    acp = MultiVector.acp
+    ip = __or__ = MultiVector.ip
+    __ror__ = MultiVector.__ror__
+    op = __xor__ = __rxor__ = MultiVector.op
+    lc = MultiVector.lc
+    rc = MultiVector.rc
+    sp = MultiVector.sp
+    rp = __and__ = MultiVector.rp
+    __rand__ = MultiVector.__rand__
+    add = __add__ = __radd__ = MultiVector.add
+    sub = __sub__ = MultiVector.sub
+    __rsub__ = MultiVector.__rsub__
+    div = __truediv__ = MultiVector.div
+    __rtruediv__ = MultiVector.__rtruediv__
 
     def __new__(cls, algebra, expr, keys, mvtype=None, shape=()):
         obj = object.__new__(cls)
@@ -29,6 +53,16 @@ class TapeRecorder:
     @classmethod
     def fromname(cls, algebra, name, keys, mvtype=None, shape=()):
         return cls(algebra, name, keys, mvtype, shape=shape)
+
+    @classmethod
+    def from_constant(cls, algebra, value):
+        if not isinstance(value, MultiVector):
+            value = Scalar.fromkeysvalues(algebra, (0,), (value,), raw=True)
+        name = f'constant{len(algebra.numspace)}'
+        while name in algebra.numspace:
+            name += '_'
+        algebra.numspace[name] = value.values()
+        return cls(algebra, name, value.keys(), type(value), shape=value.shape)
 
     def keys(self):
         return self._keys
@@ -82,9 +116,10 @@ class TapeRecorder:
             raise IndexError(f'Index {item} out of range for a multivector with shape={self.shape}')
         return self.__class__(
             algebra=self.algebra,
-            expr=f"[{self.expr}[idx][{item}] for idx in {self.keys()}]",
+            expr=f"[coefficient[{item}] for coefficient in {self.expr}]",
             keys=self.keys(),
             mvtype=self.mvtype,
+            shape=self.shape[1:],
         )
 
     def grade(self, *grades):
@@ -106,42 +141,8 @@ class TapeRecorder:
     def __str__(self):
         return self.expr
 
-    def binary_operator(self, other, operator: str):
-        operator_dict = getattr(self.algebra, operator)
-        if not isinstance(other, self.__class__):
-            # Assume scalar
-            mvs = operator_dict.make_symbolic_mvs(((self.mvtype, self.keys()), (Scalar, (0,))), (self.shape, (1,)))
-            compiled_expr = operator_dict[mvs]
-            expr = f'{compiled_expr.func.__name__}({self.expr}, ({other},))'
-        else:
-            mvs = operator_dict.make_symbolic_mvs(((self.mvtype, self.keys()), (other.mvtype, other.keys())), (self.shape, other.shape))
-            compiled_expr = operator_dict[mvs]
-            expr = f'{compiled_expr.func.__name__}({self.expr}, {other.expr})'
-        return self.__class__(algebra=self.algebra, expr=expr, mvtype=compiled_expr.mvtype, keys=compiled_expr.keys_out)
-
     def unary_operator(self, operator: str):
-        operator_dict = getattr(self.algebra, operator)
-        mv = operator_dict.make_symbolic_mvs(((self.mvtype, self.keys()),), (self.shape,))[0]
-        compiled_expr = operator_dict[mv]
-        expr = f'{compiled_expr.func.__name__}({self.expr})'
-        return self.__class__(algebra=self.algebra, expr=expr, mvtype=compiled_expr.mvtype, keys=compiled_expr.keys_out)
-
-    # Binary operators
-    gp = __mul__ = __rmul__ = partialmethod(binary_operator, operator='gp')
-    sw = __rshift__ = partialmethod(binary_operator, operator='sw')
-    cp = partialmethod(binary_operator, operator='cp')
-    acp = partialmethod(binary_operator, operator='acp')
-    ip = __or__ = partialmethod(binary_operator, operator='ip')
-    sp = partialmethod(binary_operator, operator='sp')
-    lc = partialmethod(binary_operator, operator='lc')
-    rc = partialmethod(binary_operator, operator='rc')
-    op = __xor__ = __rxor__ = partialmethod(binary_operator, operator='op')
-    rp = __and__ = partialmethod(binary_operator, operator='rp')
-    proj = __matmul__ = partialmethod(binary_operator, operator='proj')
-    add = __add__ = __radd__ = partialmethod(binary_operator, operator='add')
-    sub = __sub__ = partialmethod(binary_operator, operator='sub')
-    def __rsub__(self, other): return other + (-self)
-    __truediv__ = div = partialmethod(binary_operator, operator='div')
+        return getattr(self.algebra, operator)(self)
 
     def __pow__(self, power, modulo=None):
         if power == 0:
@@ -158,7 +159,6 @@ class TapeRecorder:
 
     # Unary operators
     inv = partialmethod(unary_operator, operator='inv')
-    neg = __neg__ = partialmethod(unary_operator, operator='neg')
     reverse = __invert__ = partialmethod(unary_operator, operator='reverse')
     involute = partialmethod(unary_operator, operator='involute')
     conjugate = partialmethod(unary_operator, operator='conjugate')

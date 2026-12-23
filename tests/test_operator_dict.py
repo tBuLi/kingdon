@@ -3,10 +3,31 @@ import itertools
 
 from sympy import symbols, Symbol
 
-from kingdon.operator_dict import OperatorDict, UnaryOperatorDict
+from kingdon.operator_dict import OperatorDict
 import kingdon.operators as ops
 from kingdon.polynomial import RationalPolynomial
 from kingdon import Algebra, MultiVector, Scalar, stack
+
+
+@pytest.mark.parametrize('symbolic', [True, False], ids=['symbolic', 'recorded'])
+@pytest.mark.parametrize('scalar', [True, False], ids=['scalar', 'multivector'])
+def test_callable_classes_are_resolved_as_operands(symbolic, scalar):
+    alg = Algebra(2)
+    x = alg.vector([1, 2])
+    value = 2 if scalar else x
+
+    class Operand:
+        def __new__(cls):
+            return lambda: value
+
+    @alg.add_operator(symbolic=symbolic)
+    def product(a, b):
+        return a * b
+
+    expected = value * x
+    assert product(Operand, x) == expected
+    assert product(Operand)(x) == expected
+    assert product(Operand, alg.neg)(-x) == expected
 
 
 def test_operator_dict():
@@ -15,19 +36,12 @@ def test_operator_dict():
     y = alg.multivector(name='y')
 
     gp = OperatorDict('gp', codegen=ops.gp, algebra=alg)
-    assert gp.codegen_input_types == {'x': MultiVector, 'y': MultiVector}
     assert len(gp) == 0
     with pytest.raises(TypeError):
         gp[x, y] = 2
     gp(x, y)
     assert len(gp) == 1  # size of gp has grown by one
     assert (x, y) in gp
-
-    inv = UnaryOperatorDict('inv', codegen=ops.inv, algebra=alg)
-    assert len(inv) == 0
-    inv(x)
-    assert len(inv) == 1
-    assert x in inv
 
 
 @pytest.mark.parametrize('codegen_symbolcls', [RationalPolynomial.fromname, Symbol, None], ids=['RationalPolynomial', 'Symbol', 'Numerical'])
@@ -256,8 +270,8 @@ def test_codegen_lambdifier_kwargs(codegen_symbolcls):
         return x*y
     res = my_gp(x, y)
     assert res == x*y
-    assert my_gp.lambdifier_kwargs == {'printer': my_printer, 'func_printer': my_func_printer}
-    assert my_gp.wrapper == my_wrapper
+    assert my_gp.operator.lambdifier_kwargs == {'printer': my_printer, 'func_printer': my_func_printer}
+    assert my_gp.operator.wrapper == my_wrapper
 
 
 def test_lambdifier_sympy():

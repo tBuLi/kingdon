@@ -85,12 +85,15 @@ This is implemented in kingdon as :code:`u >> v`.
     >>> u >> v
     (-2*u1*u2*v2 + 2*u2**2*v1 - v1) 𝐞₁ + (2*u1**2*v2 - 2*u1*u2*v1 - v2) 𝐞₂
 
-we see that the result is again a vector, as it should be.
+The result is again a vector. To undo a normalized versor's action, write
+:code:`x << R`, which is equivalent to :code:`(~R) >> x`. For a unit rotor
+:math:`R`, this gives :math:`\widetilde{R} x R`, so :code:`(R >> v) << R`
+returns :code:`v`.
 
 .. warning::
     Kingdon's codegen *assumes* the versor satisfies :math:`u \widetilde{u} = 1`,
     and hence :math:`u^{-1} = \widetilde{u}`,
-    for conjugation (:code:`>>`) and projection (:code:`@`).
+    for conjugation (:code:`>>` and :code:`<<`) and projection (:code:`@`).
     This assumption allows kingdon to optimize the generated code even further
     for the common scenario where :math:`u \in \text{Pin}(p,q,r)`.
     However, ensuring that :code:`u` is actually normalized is up to you.
@@ -236,6 +239,9 @@ Operators
 ---------
 
 .. include:: _operators.rst.inc
+
+The built-in operators are geometric functions, which can be specialized for types, curried and composed.
+See :doc:`geom_funcs`.
 
 
 Graphing using :code:`ganja.js`

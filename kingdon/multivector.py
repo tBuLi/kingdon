@@ -587,9 +587,10 @@ class MultiVector(metaclass=MultiVectorType):
         elif values and all(iterable(value) for value in values):
             if type_dims:
                 item = (*type_dims, *item)
-            elif isinstance(values[0], (list, tuple)):  # These can only be sliced with integers.
-                if isinstance(item, tuple) and len(item) == 1: item = item[0]
-            return_values = values.__class__(value[item] for value in values)
+            if isinstance(values[0], (list, tuple)) and isinstance(item, tuple):  # These can only be sliced with one integer at a time.
+                return_values = values.__class__(reduce(operator.getitem, item, value) for value in values)
+            else:
+                return_values = values.__class__(value[item] for value in values)
         else:
             raise IndexError("Cannot index a multivector with a non-iterable value.")
         return self.__class__.fromkeysvalues(self.algebra, keys=self.keys(), values=return_values, raw=self.issymbolic)
@@ -647,6 +648,18 @@ class MultiVector(metaclass=MultiVectorType):
         if not re.match(r'^e[0-9a-fA-Z]*$', basis_blade):
             return super().__setattr__(basis_blade, value)
         raise TypeError("The keys of a MultiVector are immutable, please create a new MultiVector.")
+
+    def __call__(self, *args):
+        """
+        This multivector as a kernel: its values have an axis for each
+        of :code:`args`, which follows the layout of the type of that
+        argument, fixed components included. A multivector is contracted
+        with its axis, and a type leaves its axis open, which gives the
+        extensor with what is left as its kernel. So
+        :code:`K(a, b) == K(type(a), type(b))(a, b)`. Nothing looks at
+        the shape of the values.
+        """
+        return self.algebra._evaluation_extensor(type(self), tuple(arg if isinstance(arg, MultiVectorType) else type(arg) for arg in args))(self, *args)
 
     def __contains__(self, item):
         item = item if isinstance(item, int) else self.algebra.canon2bin[item]
@@ -764,6 +777,17 @@ class MultiVector(metaclass=MultiVectorType):
 
     def __rrshift__(self, other):
         return self.algebra.sw(other, self)
+
+    def __lshift__(self, other):
+        """Apply the inverse action of a normalized versor ``R`` to ``x``.
+
+        ``x << R`` is equivalent to ``(~R) >> x``. See :meth:`sw` (``>>``)
+        for the normalization requirement and grade-dependent sign convention.
+        """
+        return self.algebra.sw(self.algebra.reverse(other), self)
+
+    def __rlshift__(self, other):
+        return self.algebra.sw(self.algebra.reverse(self), other)
 
     def proj(self, other):
         """

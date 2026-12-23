@@ -8,6 +8,7 @@ import re
 import string
 from itertools import chain
 from typing import NamedTuple, TYPE_CHECKING
+from dataclasses import dataclass
 from collections.abc import Callable
 import linecache
 import inspect
@@ -35,6 +36,8 @@ class CompiledExpression(NamedTuple):
         returns a tuple of :code:`len(keys_out)`.
     :param wrapped_func: decorated func if a wrapper was provided, else identical to func.
     :param mvtype: type of the output multivector. Defaults to :code:`MultiVector`.
+    :param simplify: whether a call on symbolic multivectors applies the
+        :code:`simp_func` of the algebra to its output.
     :param res_layout: the layout of the output, before it was matched to `mvtype`.
     """
     algebra: Algebra
@@ -44,16 +47,43 @@ class CompiledExpression(NamedTuple):
     output_mv_idx: int | None = None
     wrapped_func: Callable | None = None
     values_asarray: Callable | None = None
+    simplify: bool = False
     res_layout: dict | None = None
 
     def __call__(self, *mvs):
         issymbolic = any(mv.issymbolic for mv in mvs)
         values_in = tuple(mv.values() if mv.keys() else () for mv in mvs)  # numba cannot infer the type of an empty list
         values_out = self.func(*values_in) if issymbolic else self.wrapped_func(*values_in)
-        if self.output_mv_idx is not None: return None  # The function uses .set
-        return self.mvtype.fromkeysvalues(
+        simplify = issymbolic and self.simplify and self.algebra.simp_func
+        if (output_mv_idx := self.output_mv_idx) is not None:  # The function uses .set
+            if simplify: mvs[output_mv_idx].set(_simplified(mvs[output_mv_idx]))
+            return None
+        mv_out = self.mvtype.fromkeysvalues(
             self.algebra, self.keys_out, values_out, values_asarray=self.values_asarray, raw=issymbolic
         )
+        return _simplified(mv_out) if simplify else mv_out
+
+
+class DirectExpression(CompiledExpression):
+    """
+    The code of an operator of a large algebra, made by
+    :func:`~kingdon.operator_dict.call_directly`. Generating code for
+    the values is too costly there, so :code:`func` is the function of
+    the operator itself and runs on the multivectors.
+    """
+    def __call__(self, *mvs):
+        return self.wrapped_func(*mvs)
+
+
+def _simplified(mv: MultiVector) -> MultiVector:
+    """
+    :code:`mv` with the :code:`simp_func` of its algebra applied to its
+    coefficients. Those that simplify to zero are dropped, unless we are
+    in full_layout mode.
+    """
+    if mv.algebra.full_layout:
+        return mv.map(mv.algebra.simp_func)
+    return mv.filter(mv.algebra.simp_func, map=True)
 
 
 def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, default: type = MultiVector, shape: tuple = ()):
@@ -117,19 +147,47 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
     return best_MVType, best_layout
 
 
-def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
+def _symbolic_layout(mv: MultiVector) -> dict:
+    """ The layout of a symbolic multivector: a coefficient that is a number is a fixed component, and any other is free. """
+    layout = {}
+    for key, coefficient in mv.items():
+        try:
+            value = float(str(coefficient))
+        except (ValueError, TypeError):
+            value = ...
+        # Full layouts can contain explicit zeros, which carry no structural information.
+        if value != 0:
+            layout[key] = value
+    return layout
+
+
+def _function_name(name: str, mvs) -> str:
+    """ The name of the code generated for these multivectors, which is always an identifier. """
+    return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X') for mv in mvs)
+
+
+@dataclass
+class SymbolicPass:
     """
-    :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
-        that returns a :class:`~kingdon.multivector.MultiVector`.
-    :param mvs: Any remaining positional arguments are taken to be symbolic :class:`~kingdon.multivector.MultiVector`'s.
-    :param lambdifier: The function that turns the symbolic expressions into a python function.
-        Defaults to :func:`lambdify`.
-    :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
-    :return: Instance of :class:`CompiledExpression`.
+    What a symbolic pass of a function gives, see :func:`do_symbolic_pass`.
+    :func:`do_compile_symbolic` lambdifies it into the code of an
+    operator. Currying extracts coefficients from its expressions before compilation.
     """
-    lambdifier = lambdifier or lambdify
-    if lambdifier_kwargs:
-        lambdifier = partial(lambdifier, **lambdifier_kwargs)
+    name: str  # The name of the function to generate.
+    args: dict  # The symbols of each input multivector, by the name of its argument in that function.
+    keys: tuple[int]
+    exprs: list | tuple
+    mvtype: MultiVectorType
+    res_layout: dict | None
+    output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
+
+
+def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
+    """
+    Run :code:`codegen` on the symbolic :code:`mvs`, which is the first
+    step of generating its code, and find the type of its output from
+    the layout of the result.
+    """
     algebra = mvs[0].algebra
     mvs_orig = [copy.deepcopy(mv) for mv in mvs]
 
@@ -143,12 +201,7 @@ def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asa
         res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        def is_number(x):
-            try: float(x); return True
-            except (ValueError, TypeError): return False
-        res_layout = {k: float(f) if is_number(f := str(v)) else ... for k, v in res.items()}
-        # A zero coefficient carries no structural information: but full_layout could result in zeros.
-        res_layout = {k: v for k, v in res_layout.items() if v != 0.0}
+        res_layout = _symbolic_layout(res)
         # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
         unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)
         shape = res.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
@@ -160,31 +213,102 @@ def do_compile_symbolic(codegen, *mvs, lambdifier=None, wrapper=None, values_asa
             res = {k: res.get(k, 0) for k, v in layout.items()
                    if v == ... and (algebra.full_layout or k in res)}
 
-    funcname = f'{codegen.__name__}_' + '_x_'.join(f"{format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X')}" for mv in mvs)
     args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
             for arg_name, arg in zip(string.ascii_uppercase, mvs)}
+    keys = () if output_mv_idx is not None else tuple(res.keys())
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx)
 
-    keys, exprs = tuple(res.keys()), list(res.values())
-    if output_mv_idx is not None:
-        keys = ()
-    func = lambdifier(
-        args, exprs, funcname=funcname, cse=algebra.cse, output_mv_idx=output_mv_idx
-    )
-    return CompiledExpression(
-        algebra, keys, func, MVType or algebra.mvtype, output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=res_layout
-    )
 
-def do_compile(codegen, *tapes, wrapper=None, values_asarray=None) -> CompiledExpression:
+def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
+    """
+    Generate the code of an operator: lambdify its
+    :func:`do_symbolic_pass`.
+
+    :param codegen: callable that performs codegen for the given :code:`mvs`. This can be any callable
+        that returns a :class:`~kingdon.multivector.MultiVector`.
+    :param mvs: Any remaining positional arguments are taken to be symbolic :class:`~kingdon.multivector.MultiVector`'s.
+    :param name: The name of the generated function starts with this. Defaults to the name of :code:`codegen`.
+    :param lambdifier: The function that turns the symbolic expressions into a python function.
+        Defaults to :func:`lambdify`.
+    :param lambdifier_kwargs: Keyword arguments bound onto the `lambdifier` before it is called.
+    :return: Instance of :class:`CompiledExpression`.
+    """
+    symbolic_pass = do_symbolic_pass(codegen, *mvs, name=name)
+    return compile_symbolic_pass(symbolic_pass, mvs[0].algebra, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
+
+
+def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
+    """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
+    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic_pass.args, symbolic_pass.exprs, funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=symbolic_pass.output_mv_idx)
+    return CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+
+
+def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:
+    """
+    The entries of the kernel of the extensor that :code:`exprs`
+    represent after coefficient extraction, or :code:`None` if they are
+    not multilinear in their inputs.
+
+    This is how :attr:`~kingdon.operator_dict.GeometricFunction.kernel`
+    finds where each curried coefficient belongs, and whether a
+    geometric function has a kernel at all. A term is an entry of the
+    kernel, at the position that its symbol of each input has on the
+    axis of that input. A term without a symbol of an input belongs to
+    the fixed component of that input, divided by the fixed value, so
+    multilinear means multilinear in homogeneous coordinates. An input
+    with two fixed components has no single position for such a term,
+    and the first one gets it.
+
+    :param names: the names of the coefficients.
+    :param axes: for each input, the position of each of its symbols on
+        its axis.
+    :param fixed: for each input, the position and the value of its
+        fixed component, if it has one.
+    :return:
+        :code:`{(index of the expression, *positions): (number, index of the coefficient)}`.
+        The entry is the number times the coefficient, or the number
+        alone if the index is :code:`None`.
+    """
+    names = {name: i for i, name in enumerate(names)}
+    entries = {}
+    for i, expr in enumerate(exprs):
+        if expr.denom != 1:
+            return None
+        for number, *factors in expr.numer.args:
+            if not number:
+                continue
+            positions = [i]
+            for axis, constant in zip(axes, fixed):
+                symbols = [f for f in factors if f in axis]
+                if len(symbols) > 1 or not symbols and constant is None:
+                    return None
+                if not symbols and constant[1] != 1:
+                    number = number / constant[1]
+                positions.append(axis[symbols[0]] if symbols else constant[0])
+            entries[tuple(positions)] = number, next((names[f] for f in factors if f in names), None)
+    return entries
+
+
+def open_output_index(output, curried):
+    """Translate the destination index to the open argument list."""
+    if output is None:
+        return None
+    if output in curried:
+        raise TypeError('Cannot curry the destination of an in-place operator.')
+    return output - sum(i < output for i in curried)
+
+
+def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
     """ Non-symbolic compile. """
     algebra = tapes[0].algebra
     namespace = algebra.numspace
 
     res = codegen(*tapes)
-    funcname = f'{codegen.__name__}_' + '_x_'.join(f"{tape.type_number}" for tape in tapes)
-    header = f"def {funcname}({', '.join(t.expr for t in tapes)}):"
+    name = _function_name(name or codegen.__name__, tapes)
+    header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
-    func = _build_and_cache_func(header, body_lines, funcname, namespace=namespace, count_ops=False)
+    func = _build_and_cache_func(header, body_lines, name, namespace=namespace, count_ops=False)
     return CompiledExpression(
         algebra, res.keys() if not isinstance(res, str) else (0,), func, res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
     )
@@ -288,6 +412,14 @@ def _rp_var_name(v):
     return '_'
 
 
+def _unpacking_target(values) -> str:
+    """
+    The target that unpacks an argument holding :code:`values`, however
+    deep they are nested, into their names.
+    """
+    return f"[{', '.join(_unpacking_target(v) if isinstance(v, (list, tuple)) else _rp_var_name(v) for v in values)}]"
+
+
 def unflatten(template, flat):
     """ Nest the values of `flat` into the same structure of lists and tuples as `template`. """
     it = iter(flat)
@@ -312,23 +444,13 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
     names = list(args_dict)
     body_lines = []
     for name, values in args_dict.items():
-        has_nested = any(isinstance(v, (list, tuple)) for v in values)
-        if has_nested:
-            temp_names = [f'_{name}_{i}' for i in range(len(values))]
-            body_lines.append(f'    [{", ".join(temp_names)}] = {name}')
-            for temp_name, v in zip(temp_names, values):
-                if isinstance(v, (list, tuple)):
-                    body_lines.append(f'    [{", ".join(_rp_var_name(sv) for sv in v)}] = {temp_name}')
-                else:
-                    body_lines.append(f'    {_rp_var_name(v)} = {temp_name}')
-        else:
-            body_lines.append(f'    [{", ".join(_rp_var_name(v) for v in values)}] = {name}')
+        body_lines.append(f'    {_unpacking_target(values)} = {name}')
 
     for cse_name, poly_args in cse_pairs:
         body_lines.append(f'    {cse_name}={poly_format(poly_args)}')
 
     # Emit denominator local variable if needed (avoids recomputing it per return component)
-    if denom_simplified is not None and sum(1 for e in exprs if e.denom != 1) > 1:
+    if denom_simplified is not None and sum(1 for e in flatten(exprs) if e.denom != 1) > 1:
         cse_names = {cse_name for cse_name, _ in cse_pairs}
         denom_var = '_d'
         while denom_var in cse_names:
@@ -425,7 +547,7 @@ def lambdify(
                     return _lambdify_poly_cse(args, exprs, funcname, cse_pairs, numer_simplified, denom_simplified,
                                               output_mv_idx=output_mv_idx)
 
-    tosympy = lambda x: x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
+    tosympy = lambda x: type(x)(tosympy(v) for v in x) if isinstance(x, (list, tuple)) else x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
     if cse_pairs is not None:
         args = {name: [tosympy(v) for v in values] for name, values in args.items()}
         cses = [(name, tosympy(Polynomial(poly_args))) for name, poly_args in cse_pairs]
@@ -433,8 +555,9 @@ def lambdify(
         denom_sym = tosympy(Polynomial(denom_simplified)) if denom_simplified is not None else None
         _exprs = [
             numer if (denom_sym is None or e.denom == 1) else numer / denom_sym
-            for e, numer in zip(exprs, numer_syms)
+            for e, numer in zip(flattened_exprs, numer_syms)
         ]
+        _exprs = unflatten(exprs, _exprs)
     else:
         args = {name: [tosympy(v) for v in values] for name, values in args.items()}
         _exprs = [tosympy(expr) for expr in exprs]
@@ -445,7 +568,7 @@ def lambdify(
         cses, _exprs = cse(_exprs, list=False)
 
     if not any(_exprs):
-        _exprs = ['0' for expr in _exprs]
+        _exprs = unflatten(_exprs, ('0' for _ in flatten(_exprs)))
 
     if printer is None:
         printer = LambdaPrinter(
@@ -603,6 +726,8 @@ class KingdonPrinter:
         unpack to.
         """
         def unpack_lhs(lvalues):
+            if not lvalues:
+                return "()"
             return '({},)'.format(', '.join(
                 unpack_lhs(val) if iterable(val) else val for val in lvalues))
 

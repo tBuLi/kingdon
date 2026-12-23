@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
-from kingdon.polynomial import Polynomial, RationalPolynomial, compare
+from kingdon.polynomial import Polynomial, RationalPolynomial, compare, extract_coefficients
 from kingdon.reductions import tree_sum
+
+
+def test_extract_coefficients_shares_signed_coefficient_across_outputs():
+    a, b, d, x, y, k = map(RationalPolynomial.fromname, ("a", "b", "d", "x", "y", "K0"))
+    coefficient = (a + b) / d
+    coefficients, rewritten = extract_coefficients([coefficient * x, -coefficient * y], {"x", "y"}, "K")
+    assert coefficients == [coefficient]
+    assert rewritten == [k * x, -k * y]
 
 
 @pytest.mark.parametrize("a, b, res", [

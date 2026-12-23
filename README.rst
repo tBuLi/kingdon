@@ -59,6 +59,7 @@ In bullet points:
 - Automatic broadcasting, such that transformations can be applied to e.g. point-clouds.
 - Integer powers preserve shared symbolic operands, including for interval-valued coefficients.
 - Compatible with `einops <https://einops.rocks/>`__ if you :code:`import kingdon.einops_backend` before you do your einops magic.
+- Operators are geometric functions: you can specialize them for types, curry them, compose them, and get their kernel if they are extensors. Currying makes calls faster if the curried argument enters non-linearly, as :code:`R` does in :code:`R >> x`.
 - Compatible with `numba <https://numba.pydata.org/>`__ and other JIT compilers to speed-up numerical computations.
 
 Array Syntax
@@ -308,6 +309,10 @@ Overview of Operators
      - $\\left(-1\\right)^{\\text{grade}\\left(b\\right) \\text{grade}\\left(a\\right)} b a \\widetilde{b}$
      - :code:`b >> a`
      - :code:`b.sw(a)`
+   * - Conjugate :code:`a` by the reverse of :code:`b` with :math:`\widetilde{b}b = 1`
+     - $\\left(-1\\right)^{\\text{grade}\\left(b\\right) \\text{grade}\\left(a\\right)} \\widetilde{b} a b$
+     - :code:`a << b`
+     - :code:`(~b).sw(a)`
    * - Project :code:`a` onto :code:`b` with :math:`\widetilde{b}b = 1`
      - $(a \\cdot b) \\widetilde{b}$
      - :code:`a @ b`

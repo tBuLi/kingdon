@@ -1,4 +1,5 @@
 """ The :class:`Algebra`, which holds the signature, basis and blades of a geometric algebra, and the operators acting on its multivectors. """
+import inspect
 import operator
 import re
 from itertools import product
@@ -16,7 +17,7 @@ from kingdon.codegen import (
     do_compile,
 )
 import kingdon.operators as ops
-from kingdon.operator_dict import OperatorDict, UnaryOperatorDict, Registry, do_operation, resolve_and_expand
+from kingdon.operator_dict import GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor
 from kingdon.polynomial import RationalPolynomial
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
@@ -90,39 +91,40 @@ class Algebra:
     basis: list[str] = field(default_factory=list)
 
     # Clever dictionaries that cache previously symbolically optimized lambda functions between elements.
-    gp: OperatorDict = operation_field(metadata={'codegen': ops.gp,})  # geometric product
-    square: UnaryOperatorDict = operation_field(metadata={'codegen': ops.square})
-    sw: OperatorDict = operation_field(metadata={'codegen': ops.sw})  # conjugation
-    cp: OperatorDict = operation_field(metadata={'codegen': ops.cp,})  # commutator product
-    acp: OperatorDict = operation_field(metadata={'codegen': ops.acp,})  # anti-commutator product
-    ip: OperatorDict = operation_field(metadata={'codegen': ops.ip,})  # inner product
-    sp: OperatorDict = operation_field(metadata={'codegen': ops.sp,})  # Scalar product
-    lc: OperatorDict = operation_field(metadata={'codegen': ops.lc,})  # left-contraction
-    rc: OperatorDict = operation_field(metadata={'codegen': ops.rc,})  # right-contraction
-    op: OperatorDict = operation_field(metadata={'codegen': ops.op,})  # exterior product
-    rp: OperatorDict = operation_field(metadata={'codegen': ops.rp,})  # regressive product
-    proj: OperatorDict = operation_field(metadata={'codegen': ops.proj})  # projection
-    add: OperatorDict = operation_field(metadata={'codegen': ops.add,})  # add
-    sub: OperatorDict = operation_field(metadata={'codegen': ops.sub,})  # sub
-    div: OperatorDict = operation_field(metadata={'codegen': ops.div})  # division
+    gp: GeometricFunction = operation_field(metadata={'codegen': ops.gp,})  # geometric product
+    square: GeometricFunction = operation_field(metadata={'codegen': ops.square})
+    sw: GeometricFunction = operation_field(metadata={'codegen': ops.sw})  # conjugation
+    cp: GeometricFunction = operation_field(metadata={'codegen': ops.cp,})  # commutator product
+    acp: GeometricFunction = operation_field(metadata={'codegen': ops.acp,})  # anti-commutator product
+    ip: GeometricFunction = operation_field(metadata={'codegen': ops.ip,})  # inner product
+    sp: GeometricFunction = operation_field(metadata={'codegen': ops.sp,})  # Scalar product
+    lc: GeometricFunction = operation_field(metadata={'codegen': ops.lc,})  # left-contraction
+    rc: GeometricFunction = operation_field(metadata={'codegen': ops.rc,})  # right-contraction
+    op: GeometricFunction = operation_field(metadata={'codegen': ops.op,})  # exterior product
+    rp: GeometricFunction = operation_field(metadata={'codegen': ops.rp,})  # regressive product
+    proj: GeometricFunction = operation_field(metadata={'codegen': ops.proj})  # projection
+    add: GeometricFunction = operation_field(metadata={'codegen': ops.add})  # add
+    sub: GeometricFunction = operation_field(metadata={'codegen': ops.sub})  # sub
+    div: GeometricFunction = operation_field(metadata={'codegen': ops.div})  # division
     # Unary operators
-    inv: UnaryOperatorDict = operation_field(metadata={'codegen': ops.inv})  # inverse
-    neg: UnaryOperatorDict = operation_field(metadata={'codegen': ops.neg,})  # negate
-    reverse: UnaryOperatorDict = operation_field(metadata={'codegen': ops.reverse,})  # reverse
-    involute: UnaryOperatorDict = operation_field(metadata={'codegen': ops.involute,})  # grade involution
-    conjugate: UnaryOperatorDict = operation_field(metadata={'codegen': ops.conjugate,})  # clifford conjugate
-    sqrt: UnaryOperatorDict = operation_field(metadata={'codegen': ops.sqrt})  # Square root
-    polarity: UnaryOperatorDict = operation_field(metadata={'codegen': ops.polarity})
-    unpolarity: UnaryOperatorDict = operation_field(metadata={'codegen': ops.unpolarity})
-    hodge: UnaryOperatorDict = operation_field(metadata={'codegen': ops.hodge,})
-    unhodge: UnaryOperatorDict = operation_field(metadata={'codegen': ops.unhodge,})
-    normsq: UnaryOperatorDict = operation_field(metadata={'codegen': ops.normsq})  # norm squared
-    outerexp: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outerexp})
-    outersin: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outersin})
-    outercos: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outercos})
-    outertan: UnaryOperatorDict = operation_field(metadata={'codegen': ops.outertan})
-    registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operator dicts. Should be extended using Algebra.add_operator
+    inv: GeometricFunction = operation_field(metadata={'codegen': ops.inv})  # inverse
+    neg: GeometricFunction = operation_field(metadata={'codegen': ops.neg})  # negate
+    reverse: GeometricFunction = operation_field(metadata={'codegen': ops.reverse})  # reverse
+    involute: GeometricFunction = operation_field(metadata={'codegen': ops.involute})  # grade involution
+    conjugate: GeometricFunction = operation_field(metadata={'codegen': ops.conjugate})  # clifford conjugate
+    sqrt: GeometricFunction = operation_field(metadata={'codegen': ops.sqrt})  # Square root
+    polarity: GeometricFunction = operation_field(metadata={'codegen': ops.polarity})
+    unpolarity: GeometricFunction = operation_field(metadata={'codegen': ops.unpolarity})
+    hodge: GeometricFunction = operation_field(metadata={'codegen': ops.hodge})
+    unhodge: GeometricFunction = operation_field(metadata={'codegen': ops.unhodge})
+    normsq: GeometricFunction = operation_field(metadata={'codegen': ops.normsq})  # norm squared
+    outerexp: GeometricFunction = operation_field(metadata={'codegen': ops.outerexp})
+    outersin: GeometricFunction = operation_field(metadata={'codegen': ops.outersin})
+    outercos: GeometricFunction = operation_field(metadata={'codegen': ops.outercos})
+    outertan: GeometricFunction = operation_field(metadata={'codegen': ops.outertan})
+    registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
     numspace: dict = field(default_factory=dict, repr=False, compare=False)  # Namespace for numerical functions
+    _evaluation_extensors: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation extensors, one per output and input types, see :meth:`_evaluation_extensor`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
     canon2bin: dict = field(init=False, repr=False, compare=False)
@@ -221,16 +223,15 @@ class Algebra:
         if self.large is None:
             self.large = self.d > 6
 
-        if self.large:  # Do direct computation instead of codegen
-            self.registry = {f.name: resolve_and_expand(partial(do_operation, codegen=self.wrapper(codegen), algebra=self))
-                                     if self.wrapper else resolve_and_expand(partial(do_operation, codegen=codegen, algebra=self))
-                             for f in fields(self) if (codegen := f.metadata.get('codegen'))}
-        else:
-            # Prepare OperatorDict's
-            self.registry = {f.name: f.type(name=f.name, algebra=self, **f.metadata)
-                             for f in fields(self) if 'codegen' in f.metadata}
-        for name, op in self.registry.items():
-            setattr(self, name, op)
+        # A large algebra does direct computation instead of codegen.
+        code_generator = {'code_generator': call_directly} if self.large else {}
+        self.registry = {}
+        for f in fields(self):
+            if 'codegen' in f.metadata:
+                op_dict = OperatorDict(name=f.name, algebra=self, codegen=f.metadata['codegen'], **code_generator)
+                op = GeometricFunction(op_dict, accepts_geometric_functions=hasattr(GeometricFunction, f.name))
+                self.registry[f.name] = op
+                setattr(self, f.name, op)
 
         self._kvectors = []
         if self.large:
@@ -368,6 +369,16 @@ class Algebra:
                 cayley[eI, eJ] = '0'
         return cayley
 
+    def _evaluation_extensor(self, output: type, inputs: tuple[type]) -> GeometricFunction:
+        """
+        The evaluation extensor for kernels of the :code:`output` type
+        on multivectors of the :code:`inputs` types, behind calling a
+        multivector. There is one per types, so kernels share its code.
+        """
+        if (output, inputs) not in self._evaluation_extensors:
+            self._evaluation_extensors[output, inputs] = _evaluation_extensor(self, output, inputs)
+        return self._evaluation_extensors[output, inputs]
+
     def register(self, expr=None, /, *, name=None, symbolic=False):
         """
         Register a function with the algebra to optimize its execution times. Deprecated in favor of :meth:`~kingdon.algebra.Algebra.add_operator`.
@@ -428,6 +439,8 @@ class Algebra:
             For the default :func:`~kingdon.codegen.lambdify` these are :code:`printer` and
             :code:`func_printer`, the sympy style printers used to print the expressions.
         """
+        inspect.signature(lambdifier or self.lambdifier).bind_partial(**lambdifier_kwargs)
+
         def wrap(expr, name=None, symbolic=False):
             if name is None:
                 name = expr.__name__
@@ -435,12 +448,12 @@ class Algebra:
             if not symbolic:
                 if self.large:
                     raise TypeError('A large algebra has no compiled operators to record, use `symbolic=True`.')
-                self.registry[name] = Registry(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray)
+                self.registry[name] = GeometricFunction(OperatorDict(name, codegen=expr, algebra=self, wrapper=wrapper, values_asarray=values_asarray, code_generator=compile_recorded))
             else:
-                self.registry[name] = OperatorDict(
+                self.registry[name] = GeometricFunction(OperatorDict(
                     name, codegen=expr, algebra=self,
                     codegen_symbolcls=codegen_symbolcls or self.codegen_symbolcls,
-                    lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs)
+                    lambdifier=lambdifier, wrapper=wrapper, values_asarray=values_asarray, lambdifier_kwargs=lambdifier_kwargs))
             return self.registry[name]
 
         # See if we are being called as @add_operator or @add_operator()

@@ -12,7 +12,6 @@ from fractions import Fraction
 from sympy import Symbol, expand, sympify, cos, sin, sqrt, atan, Piecewise, Eq
 from kingdon import (Algebra, MultiVector, Scalar, Vector, Bivector, Trivector, Quadvector,
                      Bireflection, Direction, EVector, UPoint, Point, Translation, symbols)
-from kingdon.operator_dict import UnaryOperatorDict
 
 
 def test_MultiVector(ga101):
@@ -373,49 +372,50 @@ def test_outer(sta):
     assert BwB.e1234 == 2*(B.e12*B.e34 - B.e13*B.e24 + B.e14*B.e23)
 
 
+class _Interval:
+    def __init__(self, lower, upper=None):
+        self.lower = lower
+        self.upper = lower if upper is None else upper
+
+    def __add__(self, other):
+        other = self._as_interval(other)
+        return _Interval(self.lower + other.lower, self.upper + other.upper)
+
+    __radd__ = __add__
+
+    def __neg__(self):
+        return _Interval(-self.upper, -self.lower)
+
+    def __sub__(self, other):
+        return self + (-self._as_interval(other))
+
+    def __rsub__(self, other):
+        return self._as_interval(other) - self
+
+    def __mul__(self, other):
+        other = self._as_interval(other)
+        values = [
+            self.lower * other.lower,
+            self.lower * other.upper,
+            self.upper * other.lower,
+            self.upper * other.upper,
+        ]
+        return _Interval(min(values), max(values))
+
+    __rmul__ = __mul__
+
+    def __bool__(self):
+        return self.lower != 0 or self.upper != 0
+
+    def __eq__(self, other):
+        return self.lower == other.lower and self.upper == other.upper
+
+    @staticmethod
+    def _as_interval(value):
+        return value if isinstance(value, _Interval) else _Interval(value)
+
+
 def test_integer_power_simplifies_repeated_interval_operands():
-    class _Interval:
-        def __init__(self, lower, upper=None):
-            self.lower = lower
-            self.upper = lower if upper is None else upper
-
-        def __add__(self, other):
-            other = self._as_interval(other)
-            return _Interval(self.lower + other.lower, self.upper + other.upper)
-
-        __radd__ = __add__
-
-        def __neg__(self):
-            return _Interval(-self.upper, -self.lower)
-
-        def __sub__(self, other):
-            return self + (-self._as_interval(other))
-
-        def __rsub__(self, other):
-            return self._as_interval(other) - self
-
-        def __mul__(self, other):
-            other = self._as_interval(other)
-            values = [
-                self.lower * other.lower,
-                self.lower * other.upper,
-                self.upper * other.lower,
-                self.upper * other.upper,
-            ]
-            return _Interval(min(values), max(values))
-
-        __rmul__ = __mul__
-
-        def __bool__(self):
-            return self.lower != 0 or self.upper != 0
-
-        def __eq__(self, other):
-            return self.lower == other.lower and self.upper == other.upper
-
-        @staticmethod
-        def _as_interval(value):
-            return value if isinstance(value, _Interval) else _Interval(value)
-    
     alg = Algebra(2, 0, 1, extra_types=[Point, UPoint, Translation])
     point = alg.upoint(e1=_Interval(-2, 2), e2=_Interval(-2, 2)).dual()
 
@@ -469,7 +469,9 @@ def test_sw_full_layout(alg):
     """ Sandwiching with odd and even versors should agree with the same algebra without full_layout. """
     def sandwiches(A):
         l, m, p = A.vector([1, 2, 3]), A.vector([3, -1, 2]), A.vector([2, 1, 1]).dual()
-        return l >> p, (l * m) >> p
+        R = l * m
+        assert (p << R) == ((~R) >> p)
+        return l >> p, R >> p
     for res, expected in zip(sandwiches(alg), sandwiches(replace(alg, full_layout=False))):
         assert np.allclose(res.asfullmv().values(), expected.asfullmv().values())
 
@@ -934,7 +936,7 @@ def test_compile_operator_existence(symbolic):
     operators = alg.registry.copy()
     for op_name, op_dict in operators.items():
         if op_name == 'sqrt': continue  # Do not agree because one actually does the sqrt while the other postpones.
-        if isinstance(op_dict, UnaryOperatorDict):
+        if op_dict.arity == 1:
             def myfunc(x):
                 return getattr(x, op_name)()
 
@@ -976,9 +978,9 @@ def test_compile_basics(symbolic):
         uv = add(u, v)
         return square(uv) + double(u)
 
-    assert square(u) == square.codegen(u)
-    assert double(u) == double.codegen(u)
-    assert add(u, v) == add.codegen(u, v)
+    assert square(u) == square.operator.codegen(u)
+    assert double(u) == double.operator.codegen(u)
+    assert add(u, v) == add.operator.codegen(u, v)
     assert grade_select(u) == u.grade(1, 2)
     assert not (coupled(u, v) - ((u + v) ** 2 + 2 * u))
 
@@ -1364,7 +1366,7 @@ def test_large():
         if op_name in ['proj', 'sw']:
             continue # These are defined in terms of other operators and thus do not have to be tested separately.
 
-        if isinstance(op_small, UnaryOperatorDict):
+        if op_small.arity == 1:
             xy_large = op_large(x)
             xy_small = op_small(x)
         else:
