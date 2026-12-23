@@ -14,6 +14,7 @@ Polynomials
 
    Polynomial
    RationalPolynomial
+   extract_coefficients
 
 Common subexpression elimination
 --------------------------------

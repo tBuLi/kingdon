@@ -1,3 +1,4 @@
+""" The :class:`Algebra`, which holds the signature, basis and blades of a geometric algebra, and the operators acting on its multivectors. """
 import inspect
 import operator
 import re

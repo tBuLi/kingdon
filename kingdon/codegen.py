@@ -38,6 +38,7 @@ class CompiledExpression(NamedTuple):
     :param mvtype: type of the output multivector. Defaults to :code:`MultiVector`.
     :param simplify: whether a call on symbolic multivectors applies the
         :code:`simp_func` of the algebra to its output.
+    :param res_layout: the layout of the output, before it was matched to `mvtype`.
     """
     algebra: Algebra
     keys_out: tuple[int]
@@ -47,6 +48,7 @@ class CompiledExpression(NamedTuple):
     wrapped_func: Callable | None = None
     values_asarray: Callable | None = None
     simplify: bool = False
+    res_layout: dict | None = None
 
     def __call__(self, *mvs):
         issymbolic = any(mv.issymbolic for mv in mvs)
@@ -176,6 +178,7 @@ class SymbolicPass:
     keys: tuple[int]
     exprs: list | tuple
     mvtype: MultiVectorType
+    res_layout: dict | None
     output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
 
 
@@ -191,13 +194,18 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     res = codegen(*(mv.asmvtype() for mv in mvs))
 
     MVType = algebra.mvtype
-    output_mv_idx = None
+    output_mv_idx = None  # If codegen modified one of the mvs using set, this will be the index of the modified mv.
+    res_layout = None
     if res is None:
         output_mv_idx = next(i for i, mv in enumerate(mvs) if mv != mvs_orig[i])
         res = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        MVType, layout = resolve_layout(algebra._type_layouts, _symbolic_layout(res), default=algebra.mvtype)
+        res_layout = _symbolic_layout(res)
+        # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
+        unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)
+        shape = res.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
+        MVType, layout = resolve_layout(algebra._type_layouts, res_layout, default=algebra.mvtype, shape=tuple(shape))
 
         if layout:
             # In full_layout mode the result carries every free component of its type.
@@ -208,7 +216,7 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
             for arg_name, arg in zip(string.ascii_uppercase, mvs)}
     keys = () if output_mv_idx is not None else tuple(res.keys())
-    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, output_mv_idx)
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx)
 
 
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:

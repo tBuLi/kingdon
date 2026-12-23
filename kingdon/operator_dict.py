@@ -105,7 +105,7 @@ def _codegen_options(operator: OperatorDict) -> dict:
     """
     The options of an operator that every compile of its code is given.
     """
-    return dict(lambdifier=operator.lambdifier, lambdifier_kwargs=operator.lambdifier_kwargs, wrapper=operator.wrapper, values_asarray=operator.values_asarray)
+    return {'lambdifier': operator.lambdifier, 'lambdifier_kwargs': operator.lambdifier_kwargs, 'wrapper': operator.wrapper, 'values_asarray': operator.values_asarray}
 
 
 def _unrolled_shape(hint, shape):
@@ -460,7 +460,7 @@ class GeometricFunction:
 
     def __call__(self, *args):
         # Multivectors and plain numbers first and a list comprehension, which is inlined, because this is the hot path.
-        if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):
+        if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):  # noqa: C419
             return self.codes(*args)
         return _bind_arguments(self, *args)
 
@@ -548,7 +548,7 @@ def _print_template(operator: OperatorDict) -> str:
     for each argument. A composition nests the templates of its operands
     in it.
     """
-    return operator.name if '{' in operator.name else f"{operator.name}({', '.join('{%d}' % i for i in range(len(operator.codegen_input_types)))})"
+    return operator.name if '{' in operator.name else f"{operator.name}({', '.join(f'{{{i}}}' for i in range(len(operator.codegen_input_types)))})"
 
 
 def _with_curried(f: GeometricFunction, given, of=lambda mv: mv) -> tuple:
@@ -699,7 +699,7 @@ def _compose(f: GeometricFunction, args) -> GeometricFunction:
         return call(operator, operands)
 
     def make_geometric_function():
-        placeholders = ['{%d}' % i for i in range(len(arguments))]
+        placeholders = [f'{{{i}}}' for i in range(len(arguments))]
         template = apply(placeholders, lambda op, args: _print_template(op).format(*args))
 
         def composition(*mvs):
@@ -792,5 +792,5 @@ def _evaluation_extensor(algebra, output: type, inputs: tuple[type]) -> Geometri
         axes = [[getattr(mv, blade) for blade in layout] for mv, layout in zip(mvs, layouts)]
         return k.fromkeysvalues(algebra, k.keys(), [contract(entries, axes) for entries in k.values()], raw=True)
 
-    template = f"kernel({', '.join('{%d}' % (i + 1) for i in range(len(inputs)))})"
+    template = f"kernel({', '.join(f'{{{i}}}' for i in range(1, len(inputs) + 1))})"
     return _geometric_function_of(algebra, template, kernel, [MultiVector[tuple(map(len, layouts))], *inputs], output)

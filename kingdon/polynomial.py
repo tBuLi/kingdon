@@ -879,7 +879,9 @@ class RationalPolynomial:
 
 def _replace_coefficients(collected: Mapping[tuple[str, ...], Polynomial],
                           name_for: Callable[[RationalPolynomial], Polynomial],
-                          denom: Polynomial = Polynomial(1)) -> Polynomial:
+                          denom: Polynomial | None = None) -> Polynomial:
+    if denom is None:
+        denom = Polynomial(1)
     result = Polynomial([])
     for monomial, coefficient in collected.items():
         if coefficient and (denom != 1 or any(len(term) > 1 for term in coefficient.args)):

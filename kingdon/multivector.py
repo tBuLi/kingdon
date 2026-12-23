@@ -354,15 +354,8 @@ class MultiVector(metaclass=MultiVectorType):
     @cached_property
     @to_shape_tuple
     def shape(self) -> tuple:
-        """ Return the shape of the .values() attribute of this multivector. """
-        def _list_shape(v):
-            if isinstance(v, (list, tuple)) and v and isinstance(v[0], (list, tuple)):
-                inner = _list_shape(v[0])
-                if all(isinstance(w, (list, tuple)) and len(w) == len(v[0]) for w in v[1:]):
-                    return (len(v), *inner)
-            if v and hasattr(v[0], 'shape') and all(getattr(w, 'shape', None) == v[0].shape for w in v[1:]):
-                return (len(v), *v[0].shape)
-            return (len(v),)
+        """ The shape of this multivector. This is the shape of its .values() without the blade axis, and without the dimensions that the type itself is made of. """
+        return self._values_shape()[len(self._type_shape):]
 
     def _values_shape(self) -> tuple:
         """ The shape of the .values() attribute of this multivector without the blade axis. Coefficients of different shapes broadcast, so a python number next to arrays takes their shape. """
@@ -592,6 +585,8 @@ class MultiVector(metaclass=MultiVectorType):
                 item = (item,)
             return_values = values[(slice(None), *type_dims, *item)]
         elif values and all(iterable(value) for value in values):
+            if type_dims:
+                item = (*type_dims, *item)
             if isinstance(values[0], (list, tuple)) and isinstance(item, tuple):  # These can only be sliced with one integer at a time.
                 return_values = values.__class__(reduce(operator.getitem, item, value) for value in values)
             else:
