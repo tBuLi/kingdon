@@ -206,4 +206,27 @@ def _differentiate(function, mvs, varying, directions):
 @cache
 def _dual_algebra(algebra_class, count):
     # Built from the class of the differentiated algebra, because importing Algebra here would be an import cycle.
-    return algebra_class(r=2 * count)
+    return type(algebra_class.__name__, (algebra_class,), {'_apply_elementary_function': _apply_elementary_function})(r=2 * count)
+
+
+def _apply_elementary_function(dual, function, partials, args, params):
+    """
+    Return the elementary function :code:`function` of the arguments
+    :code:`args` and the constants :code:`params`, where some of
+    :code:`args` are hyper-dual numbers of the algebra :code:`dual`:
+    multivectors whose non-scalar parts carry derivatives.
+    :code:`partials` holds the partial derivative of :code:`function`
+    by each of :code:`args`. The result is the hyper-dual number
+    holding the value of :code:`function` and its derivatives.
+    """
+    # A hyper-dual number is p + q ε for a nilpotent unit ε of which p and q are free, so f(p + q ε) = f(p) + Σ ∂f(p) q ε.
+    values = [dict(x.items()) if isinstance(x, MultiVector) else {0: x} for x in args]
+    key = next((k for v in values for k in v if k), None)
+    if key is None:
+        # Kept a multivector, since nested derivatives use the same algebra one level down, where it would be read as its dual part.
+        return ops.dict_to_multivector({0: function(*(v.get(0, 0) for v in values), *params)}, dual)
+    unit = 3 * (key & -key)
+    p = [ops.dict_to_multivector({k: x for k, x in v.items() if not k & unit}, dual) for v in values]
+    q = [{k ^ unit: x for k, x in v.items() if k & unit} for v in values]
+    variation = sum(partial(*p, *params) * ops.dict_to_multivector(qi, dual) for partial, qi in zip(partials, q) if qi)
+    return ops.dict_to_multivector({k | unit: x for k, x in variation.items()}, dual) + function(*p, *params)

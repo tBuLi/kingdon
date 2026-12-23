@@ -4,11 +4,11 @@ import math
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from fractions import Fraction
+from numbers import Number
 
 import sympy
 from sympy import Mul, Add, Symbol
 
-import kingdon.operators as ops
 from kingdon.reductions import power_supply, tree_sum
 
 
@@ -744,7 +744,7 @@ class RationalPolynomial:
         return hash((self.numer, self.denom))
 
     def __add__(self, other):
-        if hasattr(other, 'algebra'):
+        if not isinstance(other, (RationalPolynomial, Number)):
             return NotImplemented
         if not isinstance(other, self.__class__):
             other = self.__class__(other)
@@ -769,8 +769,7 @@ class RationalPolynomial:
         return self.__add__(other)
 
     def __mul__(self, other):
-        # A multivector coefficient, such as a hyper-dual number in a nested derivative, calculates as a multivector.
-        if hasattr(other, 'algebra'):
+        if not isinstance(other, (RationalPolynomial, Number)):
             return NotImplemented
         if not isinstance(other, self.__class__):
             other = self.__class__([[other]])
@@ -810,7 +809,7 @@ class RationalPolynomial:
         return self.__class__(self.denom, self.numer)
 
     def __truediv__(self, other):
-        if hasattr(other, 'algebra'):
+        if not isinstance(other, (RationalPolynomial, Number)):
             return NotImplemented
         if isinstance(other, self.__class__):
             return self * other.inv()
@@ -935,9 +934,10 @@ def elementary_function(name: str, *partials: Callable) -> Callable:
     functions, as in cos = elementary_function('cos', lambda x: -sin(x)).
     On rational polynomials the function gives an
     :class:`ElementaryFunction`, which generated code looks up by name
-    in the algebra's namespace. On hyper-dual numbers it differentiates
-    automatically, to any order. Without partial derivatives it takes
-    one variable argument, but can not be differentiated.
+    in the algebra's namespace. Given a multivector argument, it leaves
+    evaluation to that multivector's algebra, which differentiates it if
+    the algebra holds hyper-dual numbers. Without partial derivatives it
+    takes one variable argument, but can not be differentiated.
 
     Arguments after the variable ones are constants that select a
     member of a family, as in stumpff(x, k), and are passed on to the
@@ -951,20 +951,10 @@ def elementary_function(name: str, *partials: Callable) -> Callable:
     def function(*args):
         args, params = args[:len(partials)], args[len(partials):]
         algebra = next((x.algebra for x in args if hasattr(x, 'algebra')), None)
-        if algebra is None:
-            args = tuple(x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x)) for x in args)
-            return RationalPolynomial.fromname(ElementaryFunction(name, args, partials, params))
-        # A hyper-dual number is p + q ε for a nilpotent unit ε of which p and q are free, so f(p + q ε) = f(p) + Σ ∂f(p) q ε.
-        values = [dict(x.items()) if hasattr(x, 'algebra') else {0: x} for x in args]
-        key = next((k for v in values for k in v if k), None)
-        if key is None:
-            # Kept a multivector, since nested derivatives use the same algebra one level down, where it would be read as its dual part.
-            return ops.dict_to_multivector({0: function(*(v.get(0, 0) for v in values), *params)}, algebra)
-        unit = 3 * (key & -key)
-        p = [ops.dict_to_multivector({k: x for k, x in v.items() if not k & unit}, algebra) for v in values]
-        q = [{k ^ unit: x for k, x in v.items() if k & unit} for v in values]
-        variation = sum(partial(*p, *params) * ops.dict_to_multivector(qi, algebra) for partial, qi in zip(partials, q) if qi)
-        return ops.dict_to_multivector({k | unit: x for k, x in variation.items()}, algebra) + function(*p, *params)
+        if algebra is not None:
+            return algebra._apply_elementary_function(function, partials, args, params)
+        args = tuple(x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x)) for x in args)
+        return RationalPolynomial.fromname(ElementaryFunction(name, args, partials, params))
     function.__name__ = function.__qualname__ = name
     return function
 
