@@ -446,7 +446,6 @@ class GeometricFunction:
 
     def __post_init__(self):
         self.algebra = self.operator_dict.algebra
-        self._has_curried_tape = any(isinstance(a, TapeRecorder) for a in self._arguments or ())
         self._batch_shape: tuple[int, ...] = ()
         if self._arguments is not None:
             # A hint such as MultiVector[2] puts its axes before those of a batch.
@@ -503,8 +502,8 @@ class GeometricFunction:
         return _print_template(self.operator_dict).format(*arguments) + (f' -> {output.__name__}' if output not in (inspect.Signature.empty, self.algebra.mvtype) else '')
 
     def __call__(self, *args):
-        # A list comprehension is inlined on this hot path.
-        if not self._has_curried_tape and len(args) == self.arity and all([isinstance(arg, MultiVector) for arg in args]):  # noqa: C419
+        # List comprehensions are inlined on this hot path.
+        if len(args) == self.arity and all([isinstance(arg, MultiVector) for arg in args]) and not any([isinstance(a, TapeRecorder) for a in self.arguments]):  # noqa: C419
             return self._open_operator_dict(*args)
         return _bind_arguments(self, *args)
 
@@ -666,11 +665,10 @@ def _bind_arguments(f: GeometricFunction, *args):
     if any(isinstance(arg, GeometricFunction) for arg in args):
         return _compose(f, args)
     if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
-        if f._has_curried_tape:
-            args = iter(args)
-            return _record_on_tape(f.operator_dict, [next(args) if isinstance(a, MultiVectorType) else a for a in f.arguments])
-        if any(isinstance(arg, TapeRecorder) for arg in args):
-            return _record_on_tape(f._open_operator_dict, args)
+        given = iter(args)
+        arguments = [next(given) if isinstance(a, MultiVectorType) else a for a in f.arguments]
+        if any(isinstance(a, TapeRecorder) for a in arguments):
+            return _record_on_tape(f.operator_dict, arguments)
         return f._open_operator_dict(*args)
     args = iter(args)
     return _with_arguments(f, tuple(_bind_argument(f.algebra, a, next(args, None)) if isinstance(a, MultiVectorType) else a for a in f.arguments))
