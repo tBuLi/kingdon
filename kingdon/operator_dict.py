@@ -519,30 +519,30 @@ class GeometricFunction:
             return self._open_operator_dict(*args)
         return _bind_arguments(self, *args)
 
-    def _symbolic(self, inputs, curried=None):
+    def _symbolic(self, inputs):
         """ Evaluate on open inputs with curried symbols for differentiation. """
-        if curried is None:
-            mvs = _symbolic_mvs(self.operator_dict, *_declared_inputs(self), RationalPolynomial.fromname)
-            curried = (mvs[i] for i in self._curried_arguments)
-        return self.operator_dict.codegen(*_with_curried(inputs, dict(zip(self._curried_arguments, curried))))
+        mvs = _symbolic_mvs(self.operator_dict, *_declared_inputs(self), RationalPolynomial.fromname)
+        return _curry_codegen(self.operator_dict, {i: mvs[i] for i in self._curried_arguments})(*inputs)
 
     def _derivative(self, function: GeometricFunction, name: str, product: Callable, right: bool, action: Callable) -> GeometricFunction:
         """
-        Apply a differential operator's action to this field, its open
-        inputs and the curried coefficients of function. Print name on
-        the right of product when right is true.
+        Apply action to this field, its open inputs and the differential
+        operator defined by function. Both functions take only open
+        arguments. Print name on the right of product when right is true.
         """
         operator, count = self.operator_dict, len(self.arguments)
         operands = _print_template(operator), name
         template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
-        hints = [*operator.codegen_input_types.values(), *(h for i, h in enumerate(function.codegen_input_types.values()) if i in function._curried_arguments)]
-        positions = tuple(self._curried_arguments)
-        key = 'derivative', id(function.operator_dict), function._open_types, tuple(function._curried_arguments), name, product, right, self._open_types, positions
+        field_positions = tuple(self._curried_arguments)
+        differential, differential_positions = function.operator_dict, tuple(function._curried_arguments)
+        hints = [*operator.codegen_input_types.values(), *(h for i, h in enumerate(differential.codegen_input_types.values()) if i in differential_positions)]
+        # An OperatorDict is not hashable, and derivative keeps differential alive.
+        key = 'derivative', id(differential), function._open_types, differential_positions, name, product, right, self._open_types, field_positions
 
         def derivative(*mvs):
-            constants = {i: mvs[i] for i in positions}
-            inputs = tuple(mv for i, mv in enumerate(mvs[:count]) if i not in constants)
-            return action(lambda *args: operator.codegen(*_with_curried(args, constants)), inputs, mvs[count:])
+            field_values = {i: mvs[i] for i in field_positions}
+            inputs = tuple(mv for i, mv in enumerate(mvs[:count]) if i not in field_values)
+            return action(_curry_codegen(operator, field_values), inputs, _curry_codegen(differential, dict(zip(differential_positions, mvs[count:]))))
 
         return _cached_geometric_function(self, key, template, derivative, hints, (*self.arguments, *function._curried_arguments.values()))
 
@@ -632,6 +632,11 @@ def _with_curried(given, curried: Mapping[int, MultiVector | TapeRecorder], of=l
     """ Interleave given inputs with of applied to each curried value. """
     inputs = iter(given)
     return tuple(of(curried[i]) if i in curried else next(inputs) for i in range(len(given) + len(curried)))
+
+
+def _curry_codegen(operator: OperatorDict, curried: Mapping[int, MultiVector | TapeRecorder]) -> Callable:
+    """ Bind curried arguments by position in the codegen of operator. """
+    return lambda *inputs: operator.codegen(*_with_curried(inputs, curried))
 
 
 def _curried_code(f: GeometricFunction, types_in, shapes_in) -> CompiledExpression:

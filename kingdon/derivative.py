@@ -19,8 +19,8 @@ _PARTIAL = '∂'
 @dataclass(frozen=True)
 class DifferentialOperator:
     """
-    A linear operator in vector derivatives. Its :attr:`function` is
-    linear in one open vector placeholder per derivative, which
+    A linear operator in multivector derivatives. Its :attr:`function`
+    is linear in one open placeholder per derivative, which
     differentiates the open argument of the operand at the same index
     of :attr:`positions`. With a :attr:`value`, the first of those
     arguments is then curried to it.
@@ -39,7 +39,7 @@ class DifferentialOperator:
     the operand, and its second placeholder the first.
     """
     function: GeometricFunction
-    positions: tuple[int]
+    positions: tuple[int, ...]
     value: MultiVector | TapeRecorder | None = None
 
     __array_priority__ = MultiVector.__array_priority__
@@ -65,12 +65,12 @@ class DifferentialOperator:
         """
         The symbolic multivector of this operator, which determines its
         algebraic action. Curried arguments are symbols, as in a symbolic
-        pass. Each placeholder is the vector derivative
-        :math:`\\sum_k e^k \\partial_{p,k}`, where the commuting symbol
-        :math:`\\partial_{p,k}` is the partial along coordinate :math:`k`
-        of open argument :math:`p`.
+        pass. Each placeholder is the multivector derivative
+        :math:`\\sum_K e^K \\partial_{p,K}`, where the commuting symbol
+        :math:`\\partial_{p,K}` is the partial along blade :math:`K` of
+        open argument :math:`p`.
         """
-        return self._symbolic()
+        return self.function._symbolic(_placeholders(self.algebra, self.positions, self.function._open_types)[0])
 
     @property
     def grades(self) -> tuple[int]:
@@ -78,34 +78,6 @@ class DifferentialOperator:
 
     def grade(self, *grades) -> DifferentialOperator:
         return replace(self, function=self.function.grade(*grades))
-
-    def _symbolic(self, curried=None):
-        """ Form the vector derivatives with the given curried coefficients. """
-        algebra, placeholders = self.algebra, []
-        for p, mvtype in zip(self.positions, self.function._open_types):
-            terms = (ops.dict_to_multivector({k: v * RationalPolynomial.fromname(self._partial(p, key)) for k, v in algebra.blades[algebra.bin2canon[key]].inv().items()}, algebra)
-                     for key in mvtype.sanitize_keys_grades(algebra, full_layout=False))
-            placeholders.append(reduce(ops.add, terms, ops.dict_to_multivector({}, algebra)))
-        return self.function._symbolic(placeholders, curried)
-
-    def _partial(self, p, key) -> str:
-        """ The name of the partial symbol along vector :code:`key` of open argument :code:`p`. """
-        return f'{_PARTIAL}{p}_{self.algebra.bin2canon[key][1:]}'
-
-    def _terms(self, curried) -> dict[tuple[tuple[int, int], ...], MultiVector]:
-        """
-        :meth:`_symbolic` as a coefficient multivector per monomial in
-        partial symbols, keyed by the open argument and vector key of
-        each of its partials.
-        """
-        algebra = self.algebra
-        partials = {self._partial(p, key): (p, key) for p in self.positions for key in algebra.mvtype.sanitize_keys_grades(algebra, full_layout=False)}
-        terms = {}
-        for k, v in self._symbolic(curried).items():
-            v = RationalPolynomial(v)
-            for monomial, c in v.numer.collect(partials).items():
-                terms.setdefault(tuple(partials[name] for name in monomial), {})[k] = RationalPolynomial(c, v.denom)
-        return {monomial: ops.dict_to_multivector(c, algebra) for monomial, c in terms.items()}
 
     def _bind(self, compose: Callable[[list], GeometricFunction], product: Callable, args):
         """ Compose operator arguments or apply product to a field. """
@@ -139,19 +111,57 @@ class DifferentialOperator:
             # A field is constant in an absent argument, so its value leaves the open arguments intact.
             return applied if self.positions[0] >= f.arity else applied(*(None,) * self.positions[0], self.value)
         algebra = self.algebra
-        # A field is constant in an absent argument and along a vector its declared type does not have.
+        # A field is constant in an absent argument and along a blade its declared type does not have.
         free = {(p, key) for p, mvtype in enumerate(f._open_types) for key in mvtype.sanitize_keys_grades(algebra, full_layout=False)}
-        name = ''.join(f'{_PARTIAL}{p}' for p in reversed(self.positions))
+        differentiated, types = self.positions, self.function._open_types
+        name = ''.join(f'{_PARTIAL}{p}' for p in reversed(differentiated))
 
-        def derivative(field, inputs, curried):
+        def derivative(field, inputs, evaluate):
+            placeholders, partials = _placeholders(algebra, differentiated, types)
             terms = []
-            for partials, coefficient in self._terms(curried).items():
-                if set(partials) <= free:
-                    variation = _differentiate(field, inputs, [(p, ops.dict_to_multivector({key: 1}, algebra)) for p, key in partials])
+            for monomial, coefficient in _terms(evaluate(*placeholders), partials).items():
+                if set(monomial) <= free:
+                    variation = _differentiate(field, inputs, [(p, ops.dict_to_multivector({key: 1}, algebra)) for p, key in monomial])
                     terms.append(product(variation, coefficient) if right else product(coefficient, variation))
             return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
         return f._derivative(self.function, name, product, right, derivative)
+
+
+def _placeholders(algebra, positions: tuple[int, ...], types: tuple[type, ...]) -> tuple[list[MultiVector], dict[str, tuple[int, int]]]:
+    """
+    Write the multivector derivative with respect to each argument in
+    positions as a multivector whose coefficients are symbols for the
+    partial derivatives. The matching entry of types says which blades
+    to differentiate along. Also return which argument and blade each
+    symbol stands for.
+    """
+    placeholders, partials = [], {}
+    for p, mvtype in zip(positions, types):
+        placeholder = ops.dict_to_multivector({}, algebra)
+        for key in mvtype.sanitize_keys_grades(algebra, full_layout=False):
+            blade = algebra.bin2canon[key]
+            name = f'{_PARTIAL}{p}_{blade[1:]}'
+            partials[name] = p, key
+            placeholder += algebra.blades[blade].inv() * RationalPolynomial.fromname(name)
+        placeholders.append(placeholder)
+    return placeholders, partials
+
+
+def _terms(mv: MultiVector, partials: dict[str, tuple[int, int]]) -> dict[tuple[tuple[int, int], ...], MultiVector]:
+    """
+    Split mv, a multivector with partial derivative symbols in its
+    coefficients, into the partial derivatives to take and the
+    multivector that multiplies each of them. The names of the symbols
+    are the keys of partials, and its values identify them in the
+    result.
+    """
+    terms = {}
+    for k, v in mv.items():
+        v = RationalPolynomial(v)
+        for monomial, c in v.numer.collect(partials).items():
+            terms.setdefault(tuple(partials[name] for name in monomial), {})[k] = RationalPolynomial(c, v.denom)
+    return {monomial: ops.dict_to_multivector(c, mv.algebra) for monomial, c in terms.items()}
 
 
 def _acts_on_geometric_function(product) -> bool:

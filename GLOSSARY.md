@@ -127,8 +127,11 @@ The grades present in the output layout of a **geometric function** for the full
 **Differential operator**:
 A linear operator on a **geometric function** whose multivector coefficients act by the chosen product on derivatives of the function.
 
+**Multivector derivative**:
+The **differential operator** formed by weighting the partial derivative along each blade of a selected open argument by the inverse of that blade. The type of the argument selects the blades. Blades without an inverse, those of a degenerate metric, are left out.
+
 **Vector derivative**:
-The grade-one **differential operator** formed by weighting each coordinate partial derivative of a selected open vector argument by its reciprocal frame vector. An active rotation by a constant rotor rotates these vector coefficients while keeping the coordinate partials fixed. Restriction to a coordinate subspace retains the partials for its surviving coordinates.
+The **multivector derivative** with respect to a vector: the grade-one **differential operator** formed by weighting each coordinate partial derivative of a selected open vector argument by its reciprocal frame vector. An active rotation by a constant rotor rotates these vector coefficients while keeping the coordinate partials fixed. Restriction to a coordinate subspace retains the partials for its surviving coordinates.
 
 **Directional derivative operator**:
 The scalar **differential operator** obtained by contracting a direction with the **vector derivative**. Rotating both operands by the same constant rotor preserves this operator.

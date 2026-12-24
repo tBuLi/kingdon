@@ -1,4 +1,6 @@
 """Public geometric calculus identities from docs/calculus.md."""
+import gc
+import weakref
 from functools import partial
 
 import numpy as np
@@ -68,6 +70,18 @@ def symbolic(request):
 def gf(symbolic):
     """ Makes geometric functions of `alg`, recorded or symbolically optimized. """
     return partial(alg.geometric_function, symbolic=symbolic)
+
+
+def test_directional_derivative_releases_curried_array():
+    f = alg.geometric_function(lambda x: x * x)
+    d = alg.derivative(Vector)
+    a = alg.vector(np.ones((3, 4)))
+    derivative = (a | d) * f
+    # Currying copies the array, so track the copy held by the derivative.
+    coefficient = weakref.ref(derivative.arguments[-1].e1)
+    del derivative
+    gc.collect()
+    assert coefficient() is None
 
 
 def test_mixed_directional_derivative(vectors, gf):
