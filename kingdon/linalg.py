@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import reduce
 
-from kingdon.multivector import MultiVector, _coefficients
+from kingdon.multivector import MultiVector, MultiVectorType, _coefficients
 from kingdon.operator_dict import GeometricFunction, _geometric_function_of, _kernel_factors_and_entries
 
 
@@ -41,7 +41,7 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
     namespace = f.algebra.namespace
     kernel = f.kernel
     a = namespace['asarray'](kernel.values())
-    input_type = f._open_types[0]
+    input_type = next(arg for arg in f.arguments if isinstance(arg, MultiVectorType))
     # In free coordinates, f(x) = A x + c. The free input columns form A,
     # and evaluating the kernel on the fixed components alone gives c.
     fixed_part = input_type.fromkeysvalues(f.algebra, (), [], raw=True)
@@ -64,7 +64,7 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
         return input_type(f.algebra, f.algebra.values_asarray(x))
 
     if isinstance(b, GeometricFunction):
-        x = solve_linear(b.kernel)(*b._open_types)
+        x = solve_linear(b.kernel)(*(arg for arg in b.arguments if isinstance(arg, MultiVectorType)))
     else:
         x = solve_linear(b)
     # Subtract A⁻¹c once, since a correction inside b's kernel would scale with its arguments.

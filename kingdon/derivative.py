@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from functools import cache, cached_property, reduce
 
 import kingdon.operators as ops
-from kingdon.multivector import MultiVector
+from kingdon.multivector import MultiVector, MultiVectorType
 from kingdon.operator_dict import AlgebraError, GeometricFunction
 from kingdon.polynomial import RationalPolynomial
 from kingdon.taperecorder import TapeRecorder
@@ -70,7 +70,8 @@ class DifferentialOperator:
         :math:`\\partial_{p,K}` is the partial along blade :math:`K` of
         open argument :math:`p`.
         """
-        return self.function._symbolic(_placeholders(self.algebra, self.positions, self.function._open_types)[0])
+        types = tuple(a for a in self.function.arguments if isinstance(a, MultiVectorType))
+        return self.function._symbolic(_placeholders(self.algebra, self.positions, types)[0])
 
     @property
     def grades(self) -> tuple[int]:
@@ -112,8 +113,9 @@ class DifferentialOperator:
             return applied if self.positions[0] >= f.arity else applied(*(None,) * self.positions[0], self.value)
         algebra = self.algebra
         # A field is constant in an absent argument and along a blade its declared type does not have.
-        free = {(p, key) for p, mvtype in enumerate(f._open_types) for key in mvtype.sanitize_keys_grades(algebra, full_layout=False)}
-        differentiated, types = self.positions, self.function._open_types
+        free = {(p, key) for p, mvtype in enumerate(a for a in f.arguments if isinstance(a, MultiVectorType)) for key in mvtype.sanitize_keys_grades(algebra, full_layout=False)}
+        differentiated = self.positions
+        types = tuple(a for a in self.function.arguments if isinstance(a, MultiVectorType))
         name = ''.join(f'{_PARTIAL}{p}' for p in reversed(differentiated))
 
         def derivative(field, inputs, evaluate):

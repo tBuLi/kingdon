@@ -226,7 +226,8 @@ class OperatorDict(Mapping):
 
         return _cached(self._passes, self._cache_key(types, shapes), generate)
 
-    def factors(self, types, shapes, positions):
+    def factors(self, types, shapes, arguments):
+        positions = tuple(i for i, a in enumerate(arguments) if not isinstance(a, MultiVectorType))
         key = self._cache_key(types, shapes), positions
         return _cached(self._factors, key, lambda: _factor_code(self, types, shapes, positions))
 
@@ -362,18 +363,20 @@ def _factor_code(operator, types, shapes, positions):
 class GeometricFunction:
     """
     A function from multivectors to a multivector that an algebra can
-    generate code for. It is an operator with the declared type of each
-    of its open arguments and the value of each curried one. Calling it
-    with multivectors evaluates it, with a type specializes it, with a
-    value curries it, and with a geometric function composes it.
+    generate code for. Calling it with multivectors evaluates it, with
+    a type specializes it, with a value curries it, and with a geometric
+    function composes it.
 
-    :param operator_dict: The :class:`OperatorDict` of its function.
-    :param _arguments: The :attr:`arguments` of this geometric function,
-        which default to the type hints of the function.
+    :param operator_dict: The operator dict of the defining function.
+    :param _arguments: Explicit arguments for specialization or currying.
+        Otherwise :attr:`arguments` reads the defining function's type
+        hints on first use.
+    :param _geometric_functions: Specializations and curried functions
+        share this cache so they can reuse generated code when only
+        the curried values differ.
     """
     operator_dict: OperatorDict
-    _arguments: tuple = None
-    # replace() passes the root's cache of geometric functions to every specialized or curried view.
+    _arguments: tuple[MultiVectorType | MultiVector | TapeRecorder, ...] | None = None
     _geometric_functions: dict = field(default_factory=dict, repr=False)
     algebra: Algebra = field(init=False, repr=False)
 
@@ -444,6 +447,13 @@ class GeometricFunction:
 
     def __post_init__(self):
         self.algebra = self.operator_dict.algebra
+        self._has_curried_tape = any(isinstance(a, TapeRecorder) for a in self._arguments or ())
+        self._batch_shape: tuple[int, ...] = ()
+        if self._arguments is not None:
+            # A hint such as MultiVector[2] puts its axes before those of a batch.
+            shapes = (a.shape[len(hint):] if isinstance(hint, Shape) else a.shape
+                      for a, hint in zip(self.arguments, self.codegen_input_types.values()) if not isinstance(a, MultiVectorType))
+            self._batch_shape = np.broadcast_shapes(*shapes)
 
     @property
     def codegen_input_types(self):
@@ -455,41 +465,22 @@ class GeometricFunction:
         return self.algebra.mvtype if hint is inspect.Signature.empty else hint
 
     @cached_property
-    def arguments(self) -> tuple:
-        """
-        What this geometric function has for each argument of its
-        function: the declared type of an open argument, or the value of
-        a curried one.
-        """
-        # Read from the hints at first use, so a hint that does not resolve raises there and not when the operator is added.
+    def arguments(self) -> tuple[MultiVectorType | MultiVector | TapeRecorder, ...]:
+        """The declared type of each open argument or its curried value."""
         if self._arguments is not None:
             return self._arguments
-        return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.operator_dict.codegen_input_types.values())
-
-    @cached_property
-    def _curried_arguments(self) -> dict[int, MultiVector | TapeRecorder]:
-        """The values of this geometric function’s curried arguments, keyed by their positions in the original operator."""
-        return {i: arg for i, arg in enumerate(self.arguments) if isinstance(arg, (MultiVector, TapeRecorder))}
-
-    @cached_property
-    def _has_curried_tape(self):
-        return any(isinstance(arg, TapeRecorder) for arg in self.arguments)
+        return tuple(hint.mvtype if isinstance(hint, Shape) else hint for hint in self.codegen_input_types.values())
 
     def _calculate_coefficients(self, code):
         """Calculate the coefficients of this geometric function in its open arguments from the values of its curried arguments."""
-        curried = self._curried_arguments.values()
+        curried = [a for a in self.arguments if not isinstance(a, MultiVectorType)]
         calculate = code.func if any(mv.issymbolic for mv in curried) else code.wrapped_func
         return calculate(*(mv.values() for mv in curried))
 
     @cached_property
-    def _open_types(self) -> tuple[type, ...]:
-        """ Declared input types for differentiation and linear algebra. """
-        return tuple(arg for arg in self.arguments if isinstance(arg, MultiVectorType))
-
-    @cached_property
     def arity(self) -> int:
         """ The number of open arguments. """
-        return len(self._open_types)
+        return sum(isinstance(a, MultiVectorType) for a in self.arguments)
 
     @cached_property
     def _open_operator_dict(self) -> OperatorDict:
@@ -501,7 +492,7 @@ class GeometricFunction:
         if self.arity == len(self.arguments):
             return self.operator_dict
         open_operator_dict = replace(self.operator_dict, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in))
-        open_operator_dict.codegen_input_types = {name: hint for (name, hint), arg in zip(self.operator_dict.codegen_input_types.items(), self.arguments) if isinstance(arg, MultiVectorType)}
+        open_operator_dict.codegen_input_types = {name: hint for (name, hint), arg in zip(self.codegen_input_types.items(), self.arguments) if isinstance(arg, MultiVectorType)}
         return open_operator_dict
 
     def __getitem__(self, mvs) -> CompiledExpression:
@@ -523,7 +514,8 @@ class GeometricFunction:
     def _symbolic(self, inputs):
         """ Evaluate on open inputs with curried symbols for differentiation. """
         mvs = _symbolic_mvs(self.operator_dict, *_declared_inputs(self), RationalPolynomial.fromname)
-        return _curry_codegen(self.operator_dict, {i: mvs[i] for i in self._curried_arguments})(*inputs)
+        inputs = iter(inputs)
+        return self.operator_dict.codegen(*(next(inputs) if isinstance(a, MultiVectorType) else mv for a, mv in zip(self.arguments, mvs)))
 
     def _derivative(self, function: GeometricFunction, name: str, product: Callable, right: bool, action: Callable) -> GeometricFunction:
         """
@@ -531,21 +523,26 @@ class GeometricFunction:
         operator defined by function. Both functions take only open
         arguments. Print name on the right of product when right is true.
         """
+        differential = function.operator_dict
+        # An OperatorDict is not hashable, and derivative keeps differential alive.
+        key = ('derivative', id(differential), name, product, right,
+               tuple(a if isinstance(a, MultiVectorType) else None for a in function.arguments),
+               tuple(a if isinstance(a, MultiVectorType) else None for a in self.arguments))
+        arguments = (*self.arguments, *(a for a in function.arguments if not isinstance(a, MultiVectorType)))
+
         operator, count = self.operator_dict, len(self.arguments)
         operands = _print_template(operator), name
         template = f"{product.__name__}({', '.join(operands if right else reversed(operands))})"
-        field_positions = tuple(self._curried_arguments)
-        differential, differential_positions = function.operator_dict, tuple(function._curried_arguments)
+        field_positions = tuple(i for i, a in enumerate(self.arguments) if not isinstance(a, MultiVectorType))
+        differential_positions = tuple(i for i, a in enumerate(function.arguments) if not isinstance(a, MultiVectorType))
         hints = [*operator.codegen_input_types.values(), *(h for i, h in enumerate(differential.codegen_input_types.values()) if i in differential_positions)]
-        # An OperatorDict is not hashable, and derivative keeps differential alive.
-        key = 'derivative', id(differential), function._open_types, differential_positions, name, product, right, self._open_types, field_positions
 
         def derivative(*mvs):
             field_values = {i: mvs[i] for i in field_positions}
             inputs = tuple(mv for i, mv in enumerate(mvs[:count]) if i not in field_values)
-            return action(_curry_codegen(operator, field_values), inputs, _curry_codegen(differential, dict(zip(differential_positions, mvs[count:]))))
+            return action(_curry_codegen(operator.codegen, field_values), inputs, _curry_codegen(differential.codegen, dict(zip(differential_positions, mvs[count:]))))
 
-        return _cached_geometric_function(self, key, template, derivative, hints, (*self.arguments, *function._curried_arguments.values()))
+        return _cached_geometric_function(self, key, template, derivative, hints, arguments)
 
     @cached_property
     def kernel(self) -> MultiVector:
@@ -565,8 +562,8 @@ class GeometricFunction:
         coefficients, = self._calculate_coefficients(calculate)
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
-        if batch := _batch_shape(self):
-            candidates = (zero, *(c for mv in self._curried_arguments.values() for c in mv.values()))
+        if batch := self._batch_shape:
+            candidates = (zero, *(c for mv in self.arguments if not isinstance(mv, MultiVectorType) for c in mv.values()))
             x = next((c for c in candidates if getattr(c, 'shape', ())), self.algebra.namespace['asarray'](0))
             zero = zero + zeros(x, batch)
         mvtype, out = code.mvtype, {key: i for i, key in enumerate(code.keys_out)}
@@ -577,7 +574,7 @@ class GeometricFunction:
             number, i = entries.get(position, (0, None))
             return zero + (number if i is None else number * coefficients[i])
 
-        lengths = [len(_layout_keys(self.algebra, mvtype)) for mvtype in self._open_types]
+        lengths = [len(_layout_keys(self.algebra, mvtype)) for mvtype in self.arguments if isinstance(mvtype, MultiVectorType)]
         keys = mvtype.sanitize_keys_grades(self.algebra, full_layout=False) if mvtype in self.algebra._type_layouts else code.keys_out
         return mvtype.fromkeysvalues(self.algebra, keys, [axis((out.get(key),), lengths) for key in keys], values_asarray=self.operator_dict.values_asarray)
 
@@ -589,12 +586,12 @@ class GeometricFunction:
     @property
     def shape(self) -> Shape:
         """ The broadcast of the shapes of the curried arguments, which is the shape of the output for inputs without a shape. """
-        return Shape(_batch_shape(self), _code_for_declared_types(self).mvtype)
+        return Shape(self._batch_shape, _code_for_declared_types(self).mvtype)
 
     @cached_property
     def outermorphism(self) -> GeometricFunction:
         """ The extension of this extensor from vectors to vectors to all grades, such that :code:`f.outermorphism(a ^ b) == f(a) ^ f(b)`. """
-        if self._open_types != (Vector,) or not set(_code_for_declared_types(self).keys_out) <= set(_layout_keys(self.algebra, Vector)):
+        if tuple(a for a in self.arguments if isinstance(a, MultiVectorType)) != (Vector,) or not set(_code_for_declared_types(self).keys_out) <= set(_layout_keys(self.algebra, Vector)):
             raise TypeError(f'{self!r} is not a geometric function from vectors to vectors, so it has no outermorphism.')
         _kernel_factors_and_entries(self)  # A geometric function that is not an extensor raises here.
         algebra, operator, position = self.algebra, self.operator_dict, self.arguments.index(Vector)
@@ -624,15 +621,12 @@ def _print_template(operator: OperatorDict) -> str:
     return operator.name if '{' in operator.name else f"{operator.name}({', '.join(f'{{{i}}}' for i in range(len(operator.codegen_input_types)))})"
 
 
-def _with_curried(given, curried: Mapping[int, MultiVector | TapeRecorder], of=lambda mv: mv) -> tuple:
-    """ Interleave given inputs with of applied to each curried value. """
-    inputs = iter(given)
-    return tuple(of(curried[i]) if i in curried else next(inputs) for i in range(len(given) + len(curried)))
-
-
-def _curry_codegen(operator: OperatorDict, curried: Mapping[int, MultiVector | TapeRecorder]) -> Callable:
-    """ Bind curried arguments by position in the codegen of operator. """
-    return lambda *inputs: operator.codegen(*_with_curried(inputs, curried))
+def _curry_codegen(func: Callable, curried: Mapping[int, object]) -> Callable:
+    """Bind the values in curried at their original positions in func."""
+    def call(*given):
+        inputs = iter(given)
+        return func(*(curried[i] if i in curried else next(inputs) for i in range(len(given) + len(curried))))
+    return call
 
 
 def _curried_code(f: GeometricFunction, types_in, shapes_in) -> CompiledExpression:
@@ -645,16 +639,17 @@ def _curried_code(f: GeometricFunction, types_in, shapes_in) -> CompiledExpressi
     """
     types, shapes = _declared_inputs(f, types_in, shapes_in)
     if _factors_when_curried(f.operator_dict):
-        calculate, code, _ = f.operator_dict.factors(types, shapes, tuple(f._curried_arguments))
+        calculate, code, _ = f.operator_dict.factors(types, shapes, f.arguments)
         coefficients = f._calculate_coefficients(calculate)
         held = lambda func: partial(func, coefficients)
     else:
         code = _code_for(f.operator_dict, types, shapes)
+        curried = {i: a for i, a in enumerate(f.arguments) if not isinstance(a, MultiVectorType)}
         if code.output_mv_idx is not None:
-            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, f._curried_arguments))
-        of = (lambda mv: mv) if isinstance(code, DirectExpression) else (lambda mv: mv.values())
-        held = lambda func: lambda *given: func(*_with_curried(given, f._curried_arguments, of))
-    wrapped = code.func if any(mv.issymbolic for mv in f._curried_arguments.values()) else code.wrapped_func
+            code = code._replace(output_mv_idx=open_output_index(code.output_mv_idx, curried))
+        values = curried if isinstance(code, DirectExpression) else {i: mv.values() for i, mv in curried.items()}
+        held = lambda func: _curry_codegen(func, values)
+    wrapped = code.func if any(mv.issymbolic for mv in f.arguments if not isinstance(mv, MultiVectorType)) else code.wrapped_func
     return code._replace(func=wraps(code.func)(held(code.func)), wrapped_func=held(wrapped))
 
 
@@ -675,7 +670,8 @@ def _bind_arguments(f: GeometricFunction, *args):
         return _compose(f, args)
     if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
         if f._has_curried_tape:
-            return _record_on_tape(f.operator_dict, _with_curried(args, f._curried_arguments))
+            args = iter(args)
+            return _record_on_tape(f.operator_dict, [next(args) if isinstance(a, MultiVectorType) else a for a in f.arguments])
         if any(isinstance(arg, TapeRecorder) for arg in args):
             return _record_on_tape(f._open_operator_dict, args)
         return f._open_operator_dict(*args)
@@ -712,9 +708,7 @@ def _with_arguments(f: GeometricFunction, arguments: tuple) -> GeometricFunction
         if f._arguments is None:
             f._geometric_functions[f.arguments] = f
         return _cached(f._geometric_functions, arguments, lambda: replace(f, _arguments=arguments))
-    new = replace(f, _arguments=arguments)
-    _batch_shape(new)  # Curried arguments that do not broadcast raise here.
-    return new
+    return replace(f, _arguments=arguments)
 
 
 def _record_on_tape(operator: OperatorDict, args) -> TapeRecorder:
@@ -755,7 +749,7 @@ def _compose(f: GeometricFunction, args, sum_shares=True) -> GeometricFunction:
         if shared is not None and len(shared) != arg.arity:
             raise TypeError(f'{arg!r} needs {len(shared)} open arguments to share them in a sum.')
         share, indices = iter(shared or ()), []
-        for a, hint in zip(arg.arguments, arg.operator_dict.codegen_input_types.values()):
+        for a, hint in zip(arg.arguments, arg.codegen_input_types.values()):
             i = next(share, None) if isinstance(a, MultiVectorType) else None
             if i is None:
                 i = len(arguments)
@@ -790,16 +784,18 @@ def _declared_inputs(f: GeometricFunction, types=None, shapes=None):
     use the whole declared layout of each open argument without a batch.
     """
     if types is None:
-        types = tuple((t, t.sanitize_keys_grades(f.algebra, grades=getattr(t, 'layout_grades', None), full_layout=False)) for t in f._open_types)
+        types = tuple((t, t.sanitize_keys_grades(f.algebra, grades=getattr(t, 'layout_grades', None), full_layout=False)) for t in f.arguments if isinstance(t, MultiVectorType))
         shapes = ((),) * f.arity
-    return _with_curried(types, f._curried_arguments, lambda mv: (type(mv), mv.keys())), _with_curried(shapes, f._curried_arguments, lambda mv: mv.shape)
+    types, shapes = iter(types), iter(shapes)
+    return (tuple(next(types) if isinstance(a, MultiVectorType) else (type(a), a.keys()) for a in f.arguments),
+            tuple(next(shapes) if isinstance(a, MultiVectorType) else a.shape for a in f.arguments))
 
 
 def _code_for_declared_types(f: GeometricFunction) -> CompiledExpression:
     """ The code for the whole layout of the declared types, which says what a geometric function returns. No curried coefficients are calculated for it. """
     inputs = _declared_inputs(f)
     if _factors_when_curried(f.operator_dict) and f.arity < len(f.arguments):
-        return f.operator_dict.factors(*inputs, tuple(f._curried_arguments))[1]
+        return f.operator_dict.factors(*inputs, f.arguments)[1]
     return _code_for(f.operator_dict, *inputs)
 
 
@@ -810,17 +806,10 @@ def _kernel_factors_and_entries(f: GeometricFunction):
     included, and their entries. Linear algebra uses this to check
     multilinearity without evaluating the kernel.
     """
-    calculate, code, kernel = f.operator_dict.factors(*_declared_inputs(f), tuple(f._curried_arguments))
+    calculate, code, kernel = f.operator_dict.factors(*_declared_inputs(f), f.arguments)
     if (entries := kernel()) is None:
         raise TypeError(f'{f!r} is not an extensor, so it has no kernel.')
     return calculate, code, entries
-
-
-def _batch_shape(f: GeometricFunction) -> tuple[int]:
-    """ The broadcast of the shapes of the curried arguments, without the axes that their hints declare. """
-    # A hint such as MultiVector[2] or MultiVector[(2, 3)] puts its axes before those of a batch.
-    axes = [len(hint) if isinstance(hint, Shape) else 0 for hint in f.operator_dict.codegen_input_types.values()]
-    return np.broadcast_shapes(*(mv.shape[axes[i]:] for i, mv in f._curried_arguments.items()))
 
 
 def _geometric_function_of(algebra, template: str, function, hints, output=inspect.Signature.empty, **options) -> GeometricFunction:
