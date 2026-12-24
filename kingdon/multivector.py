@@ -15,6 +15,7 @@ import sympy as sp
 from sympy.utilities.iterables import iterable
 
 import kingdon.operators as ops
+from kingdon.elementary_function import zeros_like
 from kingdon.polynomial import RationalPolynomial
 if TYPE_CHECKING:
     from typing import Self
@@ -1181,23 +1182,6 @@ class Translation(Bireflection):
         return ops.gp(p, qr)
 
 
-def _zeros_like(x):
-    """
-    Zeros with the same shape, dtype and device as the coefficient `x`.
-
-    Array types offer no common constructor, so we make one out of `x` itself: give it an
-    axis of length zero and then sum over that axis. Summing nothing is exactly zero, and
-    since the values of `x` are never read this holds even if they are :code:`NaN`.
-    :class:`~kingdon.einops_backend.KingdonBackend` does the same through the einops
-    primitives, which reach the array types that do not expose the python array API.
-    """
-    if isinstance(x, (list, tuple)):
-        return type(x)(_zeros_like(v) for v in x)  # Coefficients kept as nested python sequences.
-    if not hasattr(x, 'shape'):
-        return 0  # A python number or a symbol has no shape to match.
-    return x[None][:0].sum(axis=0)
-
-
 def _simple_square(x):
     """ The scalar that the simple element `x` squares to, raising a NotImplementedError when its square has other grades. """
     square = x.square()
@@ -1236,7 +1220,7 @@ def _union_keys(mvs: list[MultiVector]) -> tuple[int, ...]:
     return tuple(k for k in order if k in union)
 
 
-def _coefficients(mv: MultiVector, keys: tuple[int, ...], zeros_like=_zeros_like) -> list:
+def _coefficients(mv: MultiVector, keys: tuple[int, ...], zeros_like=zeros_like) -> list:
     """
     The coefficients of `mv` for each of `keys`, one per key. The blades that `mv` lacks
     contribute zeros, shaped like the coefficients that it does have.

@@ -41,6 +41,7 @@ from sympy.utilities.iterables import flatten
 from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass, _rp_var_name,
                              compile_symbolic_pass, do_compile, do_symbolic_pass,
                              kernel_entries, open_output_index, resolve_layout)
+from kingdon.elementary_function import zeros
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector
 from kingdon.polynomial import RationalPolynomial, extract_coefficients
 from kingdon.taperecorder import TapeRecorder
@@ -564,15 +565,10 @@ class GeometricFunction:
         coefficients, = self._calculate_coefficients(calculate)
         # An entry that is zero or a number still has the shape of the others.
         zero = sum(0 * c for c in coefficients)
-        batch = _batch_shape(self)
-        if batch and getattr(zero, 'shape', ())[-len(batch):] != batch:
-            # An empty slice can take any batch shape, even when all its argument's
-            # coefficients were discarded. Its sum does not read their values.
-            template = zero if getattr(zero, 'shape', ()) else next(
-                (c for mv in self._curried_arguments.values() for c in mv.values() if getattr(c, 'shape', ())),
-                np.empty(0, dtype=int),
-            )
-            zero = zero + template[:0].reshape((0, *batch)).sum(axis=0)
+        if batch := _batch_shape(self):
+            candidates = (zero, *(c for mv in self._curried_arguments.values() for c in mv.values()))
+            x = next((c for c in candidates if getattr(c, 'shape', ())), self.algebra.namespace['asarray'](0))
+            zero = zero + zeros(x, batch)
         mvtype, out = code.mvtype, {key: i for i, key in enumerate(code.keys_out)}
 
         def axis(position, lengths):

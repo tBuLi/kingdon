@@ -132,6 +132,19 @@ def asarray(x, /):
     return _namespace(value).asarray(x)
 
 
+def zeros(x, shape: tuple[int, ...]):
+    """Make zeros of `shape` with the array type, dtype and device of `x`."""
+    # Summing an empty axis never reads x, even if it contains NaNs.
+    return x[None][:0].reshape((0, *shape)).sum(axis=0, dtype=x.dtype)
+
+
+def zeros_like(x):
+    """Make zeros with the shape of coefficient x."""
+    if isinstance(x, (list, tuple)):
+        return type(x)(zeros_like(v) for v in x)
+    return zeros(x, x.shape) if hasattr(x, 'shape') else 0
+
+
 def values_asarray(values, /, *, xp):
     """Collect coefficients in `values` using array namespace `xp`."""
     if not isinstance(values, (list, tuple)):
