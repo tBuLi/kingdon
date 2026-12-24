@@ -36,14 +36,12 @@ import inspect
 import numpy as np
 
 import kingdon.operators as ops
-from sympy.utilities.iterables import flatten
-
-from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass, _rp_var_name,
+from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass,
                              compile_symbolic_pass, do_compile, do_symbolic_pass,
                              kernel_entries, open_output_index, resolve_layout)
 from kingdon.elementary_function import zeros
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector
-from kingdon.polynomial import RationalPolynomial, extract_coefficients
+from kingdon.polynomial import RationalPolynomial, extract_coefficients, rat_poly_names
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
@@ -325,11 +323,12 @@ def _factor_code(operator, types, shapes, positions):
     source = operator.symbolic_pass(types, shapes)
     held = {arg: v for i, (arg, v) in enumerate(source.args.items()) if i in positions}
     remaining = {arg: v for i, (arg, v) in enumerate(source.args.items()) if i not in positions}
-    symbols = [[_rp_var_name(v) for v in flatten(values)] for values in remaining.values()]
+    symbols = [rat_poly_names(values) for values in remaining.values()]
+    taken = set().union(*symbols)
     name = 'K'
-    while name in remaining or any(_rp_var_name(v).startswith(name) for v in flatten(list(source.args.values()))):
+    while any(symbol.startswith(name) for symbol in taken | remaining.keys()):
         name += '_'
-    coefficients, exprs = extract_coefficients(source.exprs, set().union(*symbols), name + '_')
+    coefficients, exprs = extract_coefficients(source.exprs, taken, name + '_')
     k = _shaped_symbols(operator.algebra, name, Scalar[len(coefficients)], (0,), RationalPolynomial.fromname)
     output = open_output_index(source.output_mv_idx, positions)
     # Tuples keep heterogeneous coefficients and an empty Scalar[0] usable by numerical wrappers.
@@ -351,7 +350,7 @@ def _factor_code(operator, types, shapes, positions):
         # A nonzero fixed output needs a homogeneous coordinate in every input.
         if None in fixed and fixed_component(source.mvtype):
             return None
-        return kernel_entries(exprs, [_rp_var_name(v) for v in flatten(k.values())], axes, fixed)
+        return kernel_entries(exprs, rat_poly_names(k.values()), axes, fixed)
 
     options = _codegen_options(operator)
     return (compile_symbolic_pass(calculate, operator.algebra, **options),
@@ -801,8 +800,7 @@ def _kernel_factors_and_entries(f: GeometricFunction):
     """
     For :attr:`GeometricFunction.kernel`: the factors for the whole
     layout of the declared types of the open arguments, fixed components
-    included, and their entries. Linear algebra uses this to check
-    multilinearity without evaluating the kernel.
+    included, and their entries.
     """
     calculate, code, kernel = f.operator_dict.factors(*_declared_inputs(f), f.arguments)
     if (entries := kernel()) is None:
@@ -815,7 +813,7 @@ def _geometric_function_of(algebra, template: str, function, hints, output=inspe
     The geometric function defined by a Python function on symbolic
     multivectors, one for each of :code:`hints`, which prints as
     :code:`template`. Compositions, outermorphisms and evaluation
-    extensors and the identity in linear algebra use this factory.
+    extensors use this factory.
     """
     # A name with a separator, so no two arguments can give the same symbol.
     parameters = [inspect.Parameter(f'x{i}_', inspect.Parameter.POSITIONAL_ONLY, annotation=hint) for i, hint in enumerate(hints)]

@@ -23,7 +23,7 @@ from sympy.utilities.iterables import iterable, flatten
 from sympy.printing.lambdarepr import LambdaPrinter
 from sympy import sympify
 
-from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial
+from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial, rat_poly_name
 from kingdon.multivector import MultiVector, MultiVectorType, fits_type_shape
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
@@ -466,22 +466,12 @@ def _poly_cse_compute(exprs: list[RationalPolynomial], common_denom: Polynomial 
     return cse_pairs, numer_simplified, denom_simplified
 
 
-def _rp_var_name(v):
-    """Return the variable name string for a simple :class:`~kingdon.polynomial.RationalPolynomial` symbol, or ``'_'``."""
-    numer_args = getattr(getattr(v, 'numer', None), 'args', None)
-    if (numer_args and len(numer_args) == 1
-            and len(numer_args[0]) == 2
-            and numer_args[0][0] == 1):
-        return str(numer_args[0][1])
-    return '_'
-
-
 def _unpacking_target(values) -> str:
     """
     The target that unpacks an argument holding :code:`values`, however
     deep they are nested, into their names.
     """
-    return f"[{', '.join(_unpacking_target(v) if isinstance(v, (list, tuple)) else _rp_var_name(v) for v in values)}]"
+    return f"[{', '.join(_unpacking_target(v) if isinstance(v, (list, tuple)) else rat_poly_name(v) for v in values)}]"
 
 
 def unflatten(template, flat):

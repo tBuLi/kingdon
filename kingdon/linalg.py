@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import reduce
 
 from kingdon.multivector import MultiVector, MultiVectorType, _coefficients
-from kingdon.operator_dict import GeometricFunction, _geometric_function_of, _kernel_factors_and_entries
+from kingdon.operator_dict import GeometricFunction
 
 
 def matrix_power(f: GeometricFunction, n: int) -> GeometricFunction:
@@ -26,9 +26,9 @@ def matrix_power(f: GeometricFunction, n: int) -> GeometricFunction:
     """
     if n != int(n) or n < 0:
         raise ValueError(f'A geometric function can only be composed with itself a non-negative integer number of times, not {n}.')
-    _kernel_factors_and_entries(f)  # A geometric function that is not an extensor raises here.
+    f.kernel  # noqa: B018 - a geometric function that is not an extensor raises here.
     if n == 0:
-        return _geometric_function_of(f.algebra, 'identity({0})', lambda a: a, [f.algebra.mvtype])
+        return f.algebra.geometric_function(lambda a: a)
     return reduce(lambda composition, _: f(composition), range(n - 1), f)
 
 

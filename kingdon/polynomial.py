@@ -899,6 +899,21 @@ class RationalPolynomial:
         return self.numer.__bool__()
 
 
+def rat_poly_name(v):
+    """Return the variable name string for a simple :class:`RationalPolynomial` symbol, or ``'_'``."""
+    numer_args = getattr(getattr(v, 'numer', None), 'args', None)
+    if (numer_args and len(numer_args) == 1
+            and len(numer_args[0]) == 2
+            and numer_args[0][0] == 1):
+        return str(numer_args[0][1])
+    return '_'
+
+
+def rat_poly_names(values) -> list[str]:
+    """Names of the RationalPolynomial symbols in nested `values`, in order."""
+    return [rat_poly_name(v) for v in sympy.flatten(values)]
+
+
 class ElementaryFunction(str):
     """A symbol whose value is an elementary function of rational
     polynomials, such as cos(x1).
