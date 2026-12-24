@@ -109,7 +109,29 @@ class DifferentialOperator:
 
     def _bind(self, compose: Callable[[list], GeometricFunction], product: Callable, args):
         """ Compose operator arguments or apply product to a field. """
-        return _bind_differential_operator(compose, product, args)
+        if len(args) != 2:
+            raise TypeError('A differential operator takes part in binary operations.')
+        right = args[0] is not self
+        other = args[0] if right else args[1]
+        if getattr(other, 'algebra', self.algebra) != self.algebra:
+            raise AlgebraError('Differential operator operands belong to different algebras.')
+        if isinstance(other, GeometricFunction):
+            if not _acts_on_geometric_function(product):
+                raise TypeError('A differential operator acts on a geometric function by a bilinear product.')
+            return self._apply(other, product, right)
+        positions = self.positions
+        if isinstance(other, DifferentialOperator):
+            if self.value is not None or other.value is not None:
+                raise TypeError('Compose derivatives on open arguments before supplying values.')
+            positions += other.positions
+            other = other.function
+        function = compose([other, self.function] if right else [self.function, other])
+        if function.arity != len(positions):
+            raise TypeError('A differential operator only combines with multivectors and other differential operators.')
+        d = DifferentialOperator(function, positions, self.value)
+        if product is ops.div and any(name.startswith(_PARTIAL) for v in d.mv.values() for _, *names in RationalPolynomial(v).denom.args for name in names):
+            raise TypeError('Dividing by a differential operator does not give one of finite order.')
+        return d
 
     def _apply(self, f: GeometricFunction, product, right):
         if self.value is not None:
@@ -130,35 +152,6 @@ class DifferentialOperator:
             return reduce(ops.add, terms, ops.dict_to_multivector({}, algebra))
 
         return f._derivative(self.function, name, product, right, derivative)
-
-
-def _bind_differential_operator(compose: Callable[[list], GeometricFunction], product: Callable, args):
-    """
-    A binary operation of a differential operator with a multivector or
-    another differential operator composes their functions. A bilinear
-    product with a geometric function applies the operator to it.
-    """
-    i = next(i for i, arg in enumerate(args) if isinstance(arg, DifferentialOperator))
-    if len(args) != 2:
-        raise TypeError('A differential operator takes part in binary operations.')
-    d, other = args[i], args[1 - i]
-    if getattr(other, 'algebra', d.algebra) != d.algebra:
-        raise AlgebraError('Differential operator operands belong to different algebras.')
-    if isinstance(other, GeometricFunction):
-        if not _acts_on_geometric_function(product):
-            raise TypeError('A differential operator acts on a geometric function by a bilinear product.')
-        return d._apply(other, product, right=i == 1)
-    if isinstance(other, DifferentialOperator) and (d.value is not None or other.value is not None):
-        raise TypeError('Compose derivatives on open arguments before supplying values.')
-    operators = [arg for arg in args if isinstance(arg, DifferentialOperator)]
-    function = compose([arg.function if isinstance(arg, DifferentialOperator) else arg for arg in args])
-    positions = sum((o.positions for o in operators), ())
-    if function.arity != len(positions):
-        raise TypeError('A differential operator only combines with multivectors and other differential operators.')
-    d = DifferentialOperator(function, positions, d.value)
-    if product is ops.div and any(name.startswith(_PARTIAL) for v in d.mv.values() for _, *names in RationalPolynomial(v).denom.args for name in names):
-        raise TypeError('Dividing by a differential operator does not give one of finite order.')
-    return d
 
 
 def _acts_on_geometric_function(product) -> bool:
