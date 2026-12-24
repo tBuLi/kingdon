@@ -504,10 +504,8 @@ class GeometricFunction:
         return _print_template(self.operator_dict).format(*arguments) + (f' -> {output.__name__}' if output not in (inspect.Signature.empty, self.algebra.mvtype) else '')
 
     def __call__(self, *args):
-        if self._has_curried_tape:
-            return _bind_arguments(self, *args)
-        # Multivectors and plain numbers first and a list comprehension, which is inlined, because this is the hot path.
-        if len(args) == self.arity and all([isinstance(arg, (MultiVector, int, float)) for arg in args]):  # noqa: C419
+        # A list comprehension is inlined on this hot path.
+        if not self._has_curried_tape and len(args) == self.arity and all([isinstance(arg, MultiVector) for arg in args]):  # noqa: C419
             return self._open_operator_dict(*args)
         return _bind_arguments(self, *args)
 
