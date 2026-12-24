@@ -16,7 +16,7 @@ import sympy
 def _namespace(x, *others):
     """Choose the default implementation for `x` and `others`."""
     # Either operand of a linear solve may be symbolic.
-    if any(isinstance(v, (sympy.Expr, sympy.MatrixBase)) for v in (x, *others)):
+    if any(isinstance(v, (sympy.Expr, sympy.NDimArray)) for v in (x, *others)):
         return _SYMPY_NAMESPACE
     if isinstance(x, Number):
         return _NUMBER_NAMESPACE
@@ -157,18 +157,24 @@ def values_asarray(values, /, *, xp):
     return xp['stack'](arrays)
 
 
+def moveaxis(x, source, destination, /):
+    """Move the axes `source` of `x` to `destination`."""
+    return _namespace(x).moveaxis(x, source, destination)
+
+
 def solve(a, b, /):
     """Solve `a @ x = b`."""
     return _namespace(a, b).linalg.solve(a, b)
 
 
 def _sympy_solve(a, b, /):
-    return sympy.Matrix(a).solve(sympy.Matrix(b))
+    return sympy.Array(sympy.Matrix(a).solve(sympy.Matrix(b)))
 
 
 _SYMPY_NAMESPACE = SimpleNamespace(
     cos=sympy.cos, sin=sympy.sin, stumpff=_sympy_stumpff, atan2c=_sympy_atan2c,
-    asarray=sympy.Matrix, linalg=SimpleNamespace(solve=_sympy_solve),
+    asarray=sympy.Array, linalg=SimpleNamespace(solve=_sympy_solve),
+    moveaxis=lambda x, source, destination: sympy.Array(np.moveaxis(np.asarray(x), source, destination)),
 )
 
 # Powers and numpy functions keep Fraction and complex working, and unlike the numpy namespace they do not turn numbers into arrays.
@@ -178,4 +184,4 @@ _NUMBER_NAMESPACE = SimpleNamespace(
 )
 
 NAMESPACE = {'cos': cos, 'sin': sin, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c,
-             'asarray': asarray, 'linalg': SimpleNamespace(solve=solve)}
+             'asarray': asarray, 'moveaxis': moveaxis, 'linalg': SimpleNamespace(solve=solve)}

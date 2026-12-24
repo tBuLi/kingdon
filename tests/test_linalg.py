@@ -6,7 +6,7 @@ from array_api_compat import array_namespace
 from kingdon import Algebra, Direction, Point, Scalar, Vector, linalg
 
 from .conftest import ARRAY_LIBS
-from .geom_funcs_helpers import same
+from .geom_funcs_helpers import rng, same, sample
 
 
 @pytest.mark.parametrize(('xp', 'value'), [
@@ -31,10 +31,13 @@ def test_solve_sparse_right_hand_side(xp, value):
     assert same(f(x), b)
 
 
-def test_solve_between_unary_extensors():
-    alg = Algebra(2, namespace=np)
-    f = alg.vector([[2., 1.], [0., 1.]])(Vector)
-    g = alg.vector([[1., 0.], [1., 3.]])(Vector)
+@pytest.mark.parametrize('namespace, F, G', [
+    pytest.param(np, [[2., 1.], [0., 1.]], [[1., 0.], [1., 3.]], id='numpy'),
+    pytest.param(None, [sympy.symbols('a:2'), sympy.symbols('b:2')], [sympy.symbols('c:2'), sympy.symbols('d:2')], id='sympy'),
+])
+def test_solve_between_unary_extensors(namespace, F, G):
+    alg = Algebra(2, namespace=namespace)
+    f, g = alg.vector(F)(Vector), alg.vector(G)(Vector)
     h = linalg.solve(f, g)
     for v in alg.frame:
         assert isinstance(h(v), Vector)
@@ -55,3 +58,17 @@ def test_solve_for_a_point_given_a_bilinear_direction():
     p = h(s, d)
     assert isinstance(p, Point)
     assert same(offset(p), g(s, d))
+
+
+@pytest.mark.parametrize('f_batch, b_batch', [((2,), ()), ((2,), (2,)), ((4, 3), (3,)), ((3,), (4, 3))])
+@pytest.mark.parametrize('inputs', [(), (Vector,), (Vector, Vector)])
+def test_solve_broadcasts_a_batch_of_extensors(f_batch, b_batch, inputs):
+    alg = Algebra(2, namespace=np)
+    f = alg.vector(rng.normal(size=(2, 2, *f_batch)))(Vector)
+    b = alg.vector(rng.normal(size=(2, *(2 for _ in inputs), *b_batch)))
+    if not inputs:
+        assert same(f(linalg.solve(f, b)), b)
+        return
+    g = b(*inputs)
+    vs = [sample(alg.vector) for _ in inputs]
+    assert same(f(linalg.solve(f, g)(*vs)), g(*vs))

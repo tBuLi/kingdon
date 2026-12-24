@@ -7,6 +7,7 @@ has a matrix, its kernel, for the operation to mirror.
 from __future__ import annotations
 
 from functools import reduce
+from math import prod
 
 from kingdon.multivector import MultiVector, MultiVectorType, _coefficients
 from kingdon.operator_dict import GeometricFunction
@@ -39,32 +40,31 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
     :code:`f(h(*v)) == b(*v)`.
     """
     namespace = f.algebra.namespace
+    moveaxis = namespace['moveaxis']
     kernel = f.kernel
-    a = namespace['asarray'](kernel.values())
     input_type = next(arg for arg in f.arguments if isinstance(arg, MultiVectorType))
     # In free coordinates, f(x) = A x + c. The free input columns form A,
     # and evaluating the kernel on the fixed components alone gives c.
     fixed_part = input_type.fromkeysvalues(f.algebra, (), [], raw=True)
-    free = [i for i, value in enumerate(fixed_part.type_layout.values()) if value is ...]
-    if len(free) < len(fixed_part.type_layout):
-        a = a[:, free]
+    fixed = {i for i, value in enumerate(fixed_part.type_layout.values()) if value is not ...}
+    a = namespace['asarray'](f.algebra.values_asarray([[c for i, c in enumerate(row) if i not in fixed] for row in kernel.values()]))
 
-    def solve_linear(target):
+    def solve_linear(target, arity=0):
         """
         Solve A x = b for the free input components x, where A is the
         linear part of `f` and b holds the free components of `target`.
         """
         coefficients = _coefficients(target.asmvtype(type(kernel)), kernel.keys())
         rhs = namespace['asarray'](f.algebra.values_asarray(coefficients))
-        # Each combination of input blades is one right-hand side.
-        if len(rhs.shape) > 2:
-            x = namespace['linalg'].solve(a, rhs.reshape(rhs.shape[0], -1)).reshape(rhs.shape)
-        else:
-            x = namespace['linalg'].solve(a, rhs)
-        return input_type(f.algebra, f.algebra.values_asarray(x))
+        # Each combination of input blades is one right-hand side, and so is each batch element if they all share one matrix.
+        columns = rhs.shape[1:1 + arity] if a.shape[2:] else rhs.shape[1:]
+        rhs = rhs.reshape(rhs.shape[0], prod(columns), *rhs.shape[1 + len(columns):])
+        # The array API expects matrices in the last two axes, while a kernel ends with its batch.
+        x = moveaxis(namespace['linalg'].solve(*(moveaxis(m, (0, 1), (-2, -1)) for m in (a, rhs))), (-2, -1), (0, 1))
+        return input_type(f.algebra, f.algebra.values_asarray(x.reshape(x.shape[0], *columns, *x.shape[2:])))
 
     if isinstance(b, GeometricFunction):
-        x = solve_linear(b.kernel)(*(arg for arg in b.arguments if isinstance(arg, MultiVectorType)))
+        x = solve_linear(b.kernel, b.arity)(*(arg for arg in b.arguments if isinstance(arg, MultiVectorType)))
     else:
         x = solve_linear(b)
     # Subtract A⁻¹c once, since a correction inside b's kernel would scale with its arguments.
