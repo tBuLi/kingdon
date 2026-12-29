@@ -135,8 +135,6 @@ def test_multivector_acting_on_a_type_is_a_curried_specialization(alg, a):
     assert same((R >> Vector)(a), R >> a)
     m = e12 | Vector
     assert same(m(a), e12 | a)
-    B = sample(alg.bivector)
-    assert same(m(B), e12 | B)
 
 
 def test_product_of_geom_funcs_gives_each_its_own_argument(f, g, a, b):

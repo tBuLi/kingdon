@@ -34,6 +34,10 @@ A blade of a layout whose coefficient is stored per multivector.
 A blade of a layout whose coefficient is the same for every multivector of that type, such as the `1` of a normalized point.
 _Avoid_: structural constant, fixed coordinate
 
+**Algebraic subtype**:
+A multivector type whose **layout** fits in that of another type of the same algebra, whatever classes they inherit from: its free components are free in the other, and the two agree on the fixed components of the other. A point is an algebraic subtype of a trivector in 3DPGA, and of a bivector in 2DPGA.
+_Avoid_: subclass
+
 ### Geometric functions
 
 **Geometric function**:
@@ -71,7 +75,7 @@ The number of open arguments of a geometric function.
 _Avoid_: degree
 
 **Specialization**:
-A geometric function with declared input types, with the same open arguments as the geometric function it came from. The types describe the inputs that its kernel, shape and outermorphism are for, and are not checked.
+A geometric function with declared input types, with the same open arguments as the geometric function it came from. The types describe the inputs that its kernel, shape and outermorphism are for. A multivector instance given as input must be of its declared type or an **algebraic subtype** of it, and so must the type when specializing again.
 
 **Currying**:
 Specializing a geometric function for the value of one of its open arguments, which gives a geometric function without that argument. Currying can make an extensor of a geometric function that is not one, as binding `R` does for `R >> x`.

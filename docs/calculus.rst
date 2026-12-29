@@ -22,6 +22,10 @@ In :code:`kingdon`, you define such a function as follows::
     ...     return x * y
 
 You can give it as many arguments as you need, but all of them have to be multivectors.
+
+Specializing
+------------
+
 You can specialize an argument by calling the function with a type or by adding
 a type hint when defining it. Both examples specialize :code:`y` to :code:`Vector`.
 Use :code:`None` to skip :code:`x` when calling the function::
@@ -35,8 +39,8 @@ Use :code:`None` to skip :code:`x` when calling the function::
     >>> print(F)
     F(MultiVector, Vector)
 
-These are just hints, like always in Python, so they do not actually enforce the type.
-But they will become important when we talk about extensors_.
+Unlike ordinary Python type hints, these are enforced: a :code:`y` that is not a vector raises a :code:`TypeError`.
+The types will also become important when we talk about extensors_ later.
 
 Currying
 --------

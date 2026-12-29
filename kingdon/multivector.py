@@ -34,12 +34,25 @@ class MultiVectorType(type):
     The two points are not part of the shape of a line segment, so a single line segment has shape :code:`()`.
     To get at the points, cast the segment with :code:`segment.asmvtype(Point)`, which has shape :code:`(2,)`.
     Use :code:`Point[None]` when the number of points is not fixed to represent an arbitrary polyline.
+
+    A multivector is an instance of every type whose layout it fits, so a point in 3DPGA is an instance of :code:`Trivector`.
     """
     def __new__(mcs, name, bases, namespace, **kwargs):
         cls = super().__new__(mcs, name, bases, namespace, **kwargs)
         for base in namespace.get('__orig_bases__', ()):
             if isinstance(base, Shape): cls._type_shape = tuple(base)
         return cls
+
+    def __instancecheck__(cls, instance):
+        if super().__instancecheck__(instance): return True
+        if not type.__instancecheck__(MultiVector, instance) or cls not in instance.algebra._type_layouts: return False
+        from .codegen import _holds_rat_poly, _symbolic_layout
+        # In a symbolic pass multivectors are untyped, and a fixed component is a number among the symbols.
+        if not instance.type_layout and _holds_rat_poly(instance):
+            layout = _symbolic_layout(instance)
+        else:
+            layout = {k: v for k, v in instance.type_layout.items() if v is not ...} | dict.fromkeys(instance.keys(), ...)
+        return fits_type_layout(instance.algebra._type_layouts[cls], layout) and fits_type_shape(cls._type_shape, instance._type_shape)
 
 
 class Shape(tuple):
@@ -77,6 +90,11 @@ class Shape(tuple):
 def fits_type_shape(type_shape: tuple, shape: tuple) -> bool:
     """ Does `shape` start with `type_shape`? A :code:`None` in `type_shape` matches any size. """
     return len(shape) >= len(type_shape) and all(t in (None, s) for t, s in zip(type_shape, shape))
+
+
+def fits_type_layout(type_layout: dict, layout: dict) -> bool:
+    """ Does `type_layout` have every blade of `layout`, and does `layout` have every fixed component of `type_layout`? """
+    return layout.keys() <= type_layout.keys() and all(v is ... or layout.get(k) == v for k, v in type_layout.items())
 
 
 def to_shape_tuple(func):

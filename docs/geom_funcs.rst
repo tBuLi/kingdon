@@ -49,7 +49,7 @@ The result is a new geometric function with the same number of open arguments bu
     True
 
 A specialization says which input layouts the kernel, the shape and the outermorphism of the geometric function are for.
-However, it describes and does not check, consistent with type hints Python: :code:`m` still works on any multivector, and runs the same generated code as :code:`f`.
+It also enforces them by :ref:`algebraic typing <types:Algebraic typing>`: in 3DPGA :code:`Trivector` accepts a point, while a bivector raises a :class:`TypeError`.
 The goal of specialization will become clear once we start computing kernels.
 
 Currying
@@ -147,7 +147,7 @@ The only difference is that there is no performance improvement due to currying.
     >>> p(a).kernel.shape
     MultiVector[(4,)]
 
-A large algebra has no multivector types, so a specialization describes nothing there.
+A large algebra has no multivector types, so a specialization enforces nothing there.
 A function that you make with :code:`@alg.geometric_function(symbolic=True)` curries in a large algebra too.
 
 Shape

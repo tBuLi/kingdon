@@ -79,6 +79,20 @@ As shown, types can be built out of each other. Use the functions from :mod:`kin
 rather than the usual :code:`p * ~q`, because these layouts are evaluated while the algebra is still
 being created and so this syntactic sugar does not exist yet at that point.
 
+Algebraic typing
+~~~~~~~~~~~~~~~~
+
 Registering a type is all it takes for kingdon to find it, since results are matched to types
 structurally. If nothing matches, you get a plain :class:`~kingdon.multivector.MultiVector`, so an
 unregistered layout is never an error. See :doc:`workings` for how the matching works.
+
+:code:`isinstance` is structural too. A normalized point in 3DPGA is a trivector, but not every trivector
+is a normalized point:
+
+.. code-block::
+
+    >>> pga = Algebra.fromname('3DPGA')
+    >>> isinstance(pga.point(name='p'), Trivector)
+    True
+    >>> isinstance(pga.trivector(name='t'), Point)
+    False
