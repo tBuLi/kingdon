@@ -64,6 +64,10 @@ class TapeRecorder:
     def type_layout(self):
         return self.algebra._type_layouts.get(self.mvtype, {})
 
+    @property
+    def _type_shape(self):
+        return self.mvtype._type_shape
+
     grades = MultiVector.grades
 
     def keys(self):

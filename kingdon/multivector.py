@@ -45,7 +45,8 @@ class MultiVectorType(type):
 
     def __instancecheck__(cls, instance):
         if super().__instancecheck__(instance): return True
-        if not type.__instancecheck__(MultiVector, instance) or cls not in instance.algebra._type_layouts: return False
+        # Multivectors and tapes both have a type layout.
+        if not hasattr(type(instance), 'type_layout') or cls not in instance.algebra._type_layouts: return False
         from .codegen import _holds_rat_poly, _symbolic_layout
         # In a symbolic pass multivectors are untyped, and a fixed component is a number among the symbols.
         if not instance.type_layout and _holds_rat_poly(instance):
@@ -644,6 +645,7 @@ class MultiVector(metaclass=MultiVectorType):
 
     def __setitem__(self, indices, values: 'MultiVector'):
         if isinstance(values, MultiVector):
+            values = values.asmvtype(type(self))
             if self.keys() != values.keys():
                 raise ValueError('setitem with a multivector is only possible for equivalent MVs.')
             values = values.values()
@@ -660,6 +662,7 @@ class MultiVector(metaclass=MultiVectorType):
 
     def set(self, other: 'MultiVector') -> "Self":
         """Overwrite the values of this MV with the values of another MV."""
+        other = other.asmvtype(type(self))
         if self.keys() != other.keys():
             raise ValueError('set is only possible for MVs with the same keys.')
         self._values[:] = other._values[:]

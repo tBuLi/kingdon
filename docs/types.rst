@@ -96,3 +96,24 @@ is a normalized point:
     True
     >>> isinstance(pga.trivector(name='t'), Point)
     False
+
+This also works inside a :doc:`geometric function <geom_funcs>`. For example, a direction is an ideal point, so it has
+no Euclidean norm. Its length is the norm of its dual:
+
+.. code-block::
+
+    >>> @pga.geometric_function
+    ... def length(x):
+    ...     return x.dual().norm() if isinstance(x, Direction) else x.norm()
+    >>> p, q = pga.point([1, 2, 3]), pga.point([4, 6, 3])
+
+The difference of two normalized points is a direction and their join is a line, so both give the distance:
+
+.. code-block::
+
+    >>> print(length(q - p))
+    5.0
+    >>> print(length(p & q))
+    5.0
+
+The choice is made when the code is generated, so it does not slow down later calls.

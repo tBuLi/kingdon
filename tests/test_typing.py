@@ -1,5 +1,6 @@
 from collections import OrderedDict
 
+import numpy as np
 import pytest
 
 from kingdon import (
@@ -258,6 +259,11 @@ def test_asmvtype_requires_the_source_to_fix_the_point_weight(pga3d, source):
     mv = source(pga3d)
     with pytest.raises(TypeError):
         mv.asmvtype(Point)
+    points = pga3d.point(np.ones((3, 1)))
+    with pytest.raises(TypeError):
+        points[0] = mv
+    with pytest.raises(TypeError):
+        points[0].set(mv)
 
 
 @pytest.mark.parametrize(

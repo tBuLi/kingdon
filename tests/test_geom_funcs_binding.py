@@ -102,9 +102,10 @@ def test_specialization_only_narrows_the_declared_type(pga3d):
         m(Bivector)
 
 
-def test_specialization_accepts_its_type_inside_another_geom_func(pga3d):
+@pytest.mark.parametrize('symbolic', [True, False], ids=['symbolic', 'recorded'])
+def test_specialization_accepts_its_type_inside_another_geom_func(pga3d, symbolic):
     point = sample(pga3d.point)
-    f = pga3d.geometric_function(lambda x: pga3d.reverse(Point)(x), symbolic=True)
+    f = pga3d.geometric_function(lambda x: pga3d.reverse(Point)(x), symbolic=symbolic)
     assert same(f(point), ~point)
 
 

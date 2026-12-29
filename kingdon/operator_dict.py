@@ -503,7 +503,7 @@ class GeometricFunction:
 
     def __call__(self, *args):
         # List comprehensions are inlined on this hot path.
-        if len(args) == self.arity and all([isinstance(arg, a) for arg, a in zip(args, [a for a in self.arguments if isinstance(a, MultiVectorType)])]) and not any([isinstance(a, TapeRecorder) for a in self.arguments]):  # noqa: C419
+        if len(args) == self.arity and all([isinstance(arg, a) for arg, a in zip(args, [a for a in self.arguments if isinstance(a, MultiVectorType)])]) and not any([isinstance(a, TapeRecorder) for a in (*args, *self.arguments)]):  # noqa: C419
             return self._open_operator_dict(*args)
         return _bind_arguments(self, *args)
 
@@ -662,8 +662,8 @@ def _bind_arguments(f: GeometricFunction, *args):
     for declared, arg in zip([a for a in f.arguments if isinstance(a, MultiVectorType)], args):
         if declared in f.algebra._type_layouts:
             mv = arg.fromname(f.algebra, 'x', full_layout=False) if isinstance(arg, MultiVectorType) else arg
-            if isinstance(mv, MultiVector) and not isinstance(mv, declared):
-                raise TypeError(f'{f!r} takes type {declared.__name__}, but was given type {type(mv).__name__}.')
+            if isinstance(mv, (MultiVector, TapeRecorder)) and not isinstance(mv, declared):
+                raise TypeError(f'{f!r} takes type {declared.__name__}, but was given type {getattr(mv, "mvtype", type(mv)).__name__}.')
     # An operand that binds itself, such as a differential operator, which this module cannot import without an import cycle.
     if (operand := next((arg for arg in args if hasattr(arg, '_bind')), None)) is not None:
         return operand._bind(partial(_compose, f, sum_shares=False), f.operator_dict.codegen, args)
