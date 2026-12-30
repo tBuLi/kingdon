@@ -337,12 +337,13 @@ def test_operands_whose_symbol_names_collide_stay_separate():
 
 
 @pytest.mark.parametrize('values_asarray', [np.asarray], ids=['numpy'])
-def test_matrix_power_is_repeated_composition(alg, f, a):
+def test_matrix_power_is_repeated_composition(f, a):
     assert same(matrix_power(f, 3)(a), f(f(f(a))))
     K = f.kernel.values()
     assert np.allclose(matrix_power(f, 2).kernel.values(), K @ K)
-    B = sample(alg.bivector)
-    assert same(matrix_power(f, 0)(B), B)
+    identity = matrix_power(f, 0)
+    assert same(identity(a), a)
+    assert np.array_equal(identity.kernel.values(), np.eye(K.shape[0]))
 
 
 def test_list_returning_operators_raise_in_composition(alg, f, h, a, b, x):

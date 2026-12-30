@@ -29,7 +29,7 @@ def matrix_power(f: GeometricFunction, n: int) -> GeometricFunction:
         raise ValueError(f'A geometric function can only be composed with itself a non-negative integer number of times, not {n}.')
     f.kernel  # noqa: B018 - a geometric function that is not an extensor raises here.
     if n == 0:
-        return f.algebra.geometric_function(lambda a: a)
+        return f.algebra.geometric_function(lambda a: a)(next(arg for arg in f.arguments if isinstance(arg, MultiVectorType)))
     return reduce(lambda composition, _: f(composition), range(n - 1), f)
 
 
