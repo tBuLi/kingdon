@@ -401,15 +401,21 @@ But with floats the call itself takes most of the time, so the outermorphism can
 Elementary functions
 --------------------
 
-A geometric function that calls a function from :code:`alg.elementary` can be differentiated.
-Register a new one with one partial derivative per argument, and its implementation in :code:`alg.namespace`:
+Use :code:`alg.codegen` to call functions such as :code:`cos` or :code:`tanh` inside a geometric function,
+and define the geometric function with :code:`symbolic=True`.
+Pass the library that implements them as :code:`namespace`::
 
-::
+    >>> from kingdon import Scalar
+    >>> alg = Algebra(3, namespace=np)
+    >>> @alg.geometric_function(symbolic=True)
+    ... def f(x: Scalar):
+    ...     return alg.scalar([alg.codegen.tanh(x.e)])
 
-    >>> tanh = alg.elementary('tanh', lambda x: 1 - alg.elementary.tanh(x) ** 2)
-    >>> alg.namespace['tanh'] = np.tanh
+To use your own implementation, pass a dictionary such as :code:`Algebra(3, namespace={'tanh': my_tanh})`.
 
-Pass an array library directly with :code:`Algebra(3, namespace=np)` or override individual functions with a dictionary such as :code:`Algebra(3, namespace={'cos': np.cos})`.
-Both forms keep Kingdon's defaults for missing names.
-You can also overwrite an implementation in :code:`alg.namespace` before generating code.
-:meth:`~kingdon.multivector.MultiVector.exp` uses :func:`~kingdon.elementary_function.stumpff` and :meth:`~kingdon.multivector.MultiVector.log` uses :func:`~kingdon.elementary_function.atan2c`.
+To differentiate a function that kingdon has no derivative for, register one before you use the function.
+Give one partial derivative per argument::
+
+    >>> alg.codegen.register_derivative('tanh', lambda x: 1 - alg.codegen.tanh(x) ** 2)
+    >>> df = alg.derivative(Scalar) * f
+    >>> assert np.isclose(df(0.5).e, 1 - np.tanh(0.5) ** 2)

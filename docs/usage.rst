@@ -673,10 +673,12 @@ So you need to experiment carefully if numba is right for you.
 
 Code that numba compiles can only call functions numba knows, and kingdon's generated code calls elementary functions by name,
 so give the algebra a namespace of elementary functions that numba can compile,
-such as :func:`~kingdon.elementary_function.sqrt` used by :meth:`~kingdon.multivector.MultiVector.norm`::
+such as :func:`~kingdon.runtime.sqrt` used by :meth:`~kingdon.multivector.MultiVector.norm`::
 
+    import numba
     from numba.extending import register_jitable
-    from kingdon.elementary_function import NAMESPACE
+    from kingdon import Algebra
+    from kingdon.runtime import sqrt
 
-    namespace = {name: register_jitable(f) for name, f in NAMESPACE.items()}
+    namespace = {'sqrt': register_jitable(sqrt)}
     alg = Algebra(3, 0, 1, wrapper=numba.njit, namespace=namespace)

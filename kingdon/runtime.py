@@ -1,11 +1,13 @@
 """
 The default runtime implementations of the elementary functions,
-which generated code looks up by name in :code:`Algebra.namespace`.
+which generated code looks up by name in :code:`Algebra.runtime`.
 
 The names must mirror the `python array API <https://data-apis.org/array-api/latest/index.html>`__ whenever applicable,
 such that users can do :code:`Algebra(..., namespace=numpy)` and that should just work as expected.
 """
 import math
+from collections.abc import Mapping
+from functools import partial
 from numbers import Number
 from types import SimpleNamespace
 
@@ -185,3 +187,17 @@ _NUMBER_NAMESPACE = SimpleNamespace(
 
 NAMESPACE = {'cos': cos, 'sin': sin, 'sqrt': sqrt, 'stumpff': stumpff, 'atan2c': atan2c,
              'asarray': asarray, 'moveaxis': moveaxis, 'linalg': SimpleNamespace(solve=solve)}
+
+
+def runtime_namespace(namespace):
+    """Override the runtime defaults with names from `namespace`."""
+    if namespace is not None and not isinstance(namespace, Mapping):
+        namespace = {name: value for name, value in vars(namespace).items() if not name.startswith('_')}
+    return {**NAMESPACE, **(namespace or {})}
+
+
+def default_values_asarray(runtime):
+    """Choose how to store multivector coefficients using `runtime`."""
+    if 'stack' in runtime:
+        return partial(values_asarray, xp=runtime)
+    return list if runtime['asarray'] is asarray else runtime['asarray']

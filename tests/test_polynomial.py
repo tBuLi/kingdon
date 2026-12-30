@@ -173,7 +173,7 @@ def test_diff_rational_polynomial(rp, var, expected):
 
 def test_diff_elementary_function_by_chain_rule():
     t = RationalPolynomial.fromname('t')
-    e = Algebra(1).elementary
+    e = Algebra(1).codegen
     assert e.cos(t * t).diff('t') == -2 * e.sin(t * t) * t
 
 

@@ -19,7 +19,7 @@ An `Algebra` argument through which a user can inject specific functionality: `w
 Supporting different coefficient types in multivectors, such as Python numbers, SymPy expressions and NumPy arrays, through the same multivector and geometric function APIs, including currying. This is achieved by making zero assumptions or assertions of what the input coefficients actually are: as long as its a type that supports basic arithmatic, it is a valid coefficient.
 
 **Elementary function**:
-A function of one or more coefficients that returns one or more coefficients, such as a cosine or the solution of a linear system. It may know its derivative in terms of other elementary functions, while the algebra's namespace supplies its **runtime** implementation.
+A function of one or more coefficients that returns one or more coefficients, such as a cosine or the solution of a linear system. It may know its derivative in terms of other elementary functions, while the **runtime namespace** supplies its implementation.
 _Avoid_: transcendental function
 
 ### Multivector types
@@ -55,12 +55,18 @@ The part of an operator dict that makes the code for one set of input types and 
 _Avoid_: compiler
 
 **Runtime**:
-When generated code runs on coefficients, of any type, SymPy expressions included. Names in generated code then mean what `Algebra.namespace` gives them.
+When generated code runs on coefficients of any type, SymPy expressions included.
 _Avoid_: numeric, numerical
 
+**Runtime namespace**:
+The collection of implementations an algebra supplies through `Algebra.runtime` for use at **runtime**. It follows the Python Array API where applicable and also provides Kingdon-specific **elementary functions** such as `stumpff`.
+
 **Codegen**:
-When generated code runs on RationalPolynomials, as in the symbolic pass of another geometric function, so that it builds code instead of values. Names in generated code then mean the elementary functions.
+When generated code runs on RationalPolynomials, as in the **symbolic pass** of another **geometric function**, so that it builds code instead of values.
 _Avoid_: symbolic, which SymPy coefficients also are
+
+**Codegen namespace**:
+The operations an algebra supplies through `Algebra.codegen` to build expressions during **codegen**. Operations shared with the **runtime namespace** have the same names and follow the Python Array API where applicable.
 
 **Extensor**:
 A **geometric function** that is linear in each argument while the others are held fixed, including in every **fixed component** of its output. A **fixed component** can supply the factor for its argument, so linearity is in homogeneous coordinates. For example, `a * b` is an extensor, while `a + b` is linear but not an extensor.

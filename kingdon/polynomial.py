@@ -639,7 +639,10 @@ class Polynomial:
             if isinstance(s, (list, tuple)):
                 return Polynomial(s).tosympy()
             if isinstance(s, ElementaryFunction):
-                return getattr(sympy, s.name)(*(arg.tosympy() for arg in s.args), *s.params)
+                function = getattr(sympy, s.name, None)
+                if not callable(function):
+                    function = sympy.Function(s.name)
+                return function(*(arg.tosympy() for arg in s.args), *s.params)
             return Symbol(s) if isinstance(s, str) else s
         preprocessed = (monomial if len(monomial) == 1 else monomial[1:] if monomial[0] == 1 else monomial
                         for monomial in self.args)
@@ -949,10 +952,10 @@ def elementary_function(name: str, *partials: Callable) -> Callable:
     functions, as in cos = elementary_function('cos', lambda x: -sin(x)).
     On rational polynomials the function gives an
     :class:`ElementaryFunction`, which generated code looks up by name
-    in the algebra's namespace. Given a multivector argument, it leaves
-    evaluation to that multivector's algebra, which differentiates it if
-    the algebra holds hyper-dual numbers. Without partial derivatives it
-    takes one variable argument, but can not be differentiated.
+    in the runtime namespace. A multivector argument leaves evaluation
+    to its algebra, which differentiates the function if the algebra
+    holds hyper-dual numbers. Without partial derivatives all arguments
+    are variable and differentiation raises a TypeError.
 
     Arguments after the variable ones are constants that select a
     member of a family, as in stumpff(x, k), and are passed on to the
@@ -960,16 +963,19 @@ def elementary_function(name: str, *partials: Callable) -> Callable:
     lambda x, k: (k * stumpff(x, k + 2) - stumpff(x, k + 1)) / 2.
     """
     def missing(*args):
-        raise TypeError(f'The elementary function {name} has no derivative; register one with alg.elementary({name!r}, derivative).')
-    partials = partials or (missing,)
+        raise TypeError(f'The elementary function {name} has no derivative; register one with alg.codegen.register_derivative({name!r}, derivative).')
 
     def function(*args):
-        args, params = args[:len(partials)], args[len(partials):]
+        derivatives = partials or (missing,) * len(args)
+        args, params = args[:len(derivatives)], args[len(derivatives):]
         algebra = next((x.algebra for x in args if hasattr(x, 'algebra')), None)
         if algebra is not None:
-            return algebra._apply_elementary_function(function, partials, args, params)
+            apply = getattr(algebra, '_apply_elementary_function', None)
+            if apply is None:
+                raise TypeError(f'Use symbolic=True to call alg.codegen.{name} on coefficients inside a geometric function.')
+            return apply(function, derivatives, args, params)
         args = tuple(x if isinstance(x, RationalPolynomial) else RationalPolynomial(Polynomial(x)) for x in args)
-        return RationalPolynomial.fromname(ElementaryFunction(name, args, partials, params))
+        return RationalPolynomial.fromname(ElementaryFunction(name, args, derivatives, params))
     function.__name__ = function.__qualname__ = name
     return function
 

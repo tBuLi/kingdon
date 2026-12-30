@@ -2,7 +2,7 @@ import pytest
 from array_api_compat import array_namespace
 
 from kingdon import Algebra
-from kingdon.elementary_function import NAMESPACE
+from kingdon.runtime import NAMESPACE
 
 
 # The array libraries these tests run against: those that einops has a backend for and that

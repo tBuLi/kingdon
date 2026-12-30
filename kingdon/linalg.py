@@ -43,7 +43,7 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
     """
     if f.degree != 1:
         raise TypeError(f'Can only solve for the input of a geometric function of one argument, but {f!r} takes {f.degree}.')
-    namespace = f.algebra.namespace
+    namespace = f.algebra.runtime
     moveaxis = namespace['moveaxis']
     kernel = f.kernel
     input_type = next(arg for arg in f.arguments if isinstance(arg, MultiVectorType))

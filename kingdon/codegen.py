@@ -22,11 +22,33 @@ from sympy.utilities.iterables import iterable, flatten
 from sympy.printing.lambdarepr import LambdaPrinter
 from sympy import sympify
 
-from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial, rat_poly_name
+from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial, rat_poly_name, elementary_function, cos, sin, sqrt, stumpff, atan2c
 from kingdon.multivector import MultiVector, MultiVectorType, fits_type_layout, fits_type_shape
 from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
+
+
+class CodegenNamespace(dict):
+    """Operations that build expressions during codegen."""
+
+    def __init__(self):
+        super().__init__(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
+
+    def __missing__(self, name):
+        self[name] = elementary_function(name)
+        return self[name]
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return self[name]
+
+    def register_derivative(self, name: str, *partials: Callable):
+        """Give `name` one partial derivative per variable argument
+        in `partials` before generating code.
+        """
+        self[name] = elementary_function(name, *partials)
 
 
 class CompiledExpression(NamedTuple):
@@ -274,7 +296,8 @@ def _codegen_twin(func, algebra):
     """
     if not isinstance(func, FunctionType):
         return func
-    namespace = {**func.__globals__, **algebra._codegen_names}
+    # A custom lambdifier may supply globals of its own.
+    namespace = algebra.codegen if func.__globals__ is algebra.runtime else {**func.__globals__, **algebra.codegen}
     twin = FunctionType(func.__code__, namespace, func.__name__, func.__defaults__, func.__closure__)
     return update_wrapper(lambda *values: (twin if _holds_rat_poly(values) else func)(*values), func)
 
@@ -344,7 +367,7 @@ def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) ->
     header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
-    func = _build_and_cache_func(header, body_lines, name, namespace=dict(algebra._runtime_names), count_ops=False)
+    func = _build_and_cache_func(header, body_lines, name, namespace=algebra.runtime, count_ops=False)
     return CompiledExpression(
         algebra, res.keys() if not isinstance(res, str) else (0,), _codegen_twin(func, algebra), res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
     )
@@ -510,12 +533,6 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
     return _build_and_cache_func(header, body_lines, funcname, namespace)
 
 
-def _elementary_function_names(exprs) -> set[str]:
-    """ The names of the elementary functions that the expressions call, also inside their arguments. """
-    functions = set().union(*(e.elementary_functions() for e in exprs if isinstance(e, RationalPolynomial)))
-    return {f.name for f in functions} | _elementary_function_names([arg for f in functions for arg in f.args]) if functions else set()
-
-
 def lambdify(
         args: dict,
         exprs: list,
@@ -569,18 +586,14 @@ def lambdify(
     :param output_mv_idx: Index of the multivector that stores the result returned by the codegen function.
         If :code:`None`, the generated function will return the values of the multivector.
     :param namespace: The namespace the generated code runs in, which supplies the implementations of elementary
-        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`namespace` together
+        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`runtime` together
         with the constants its generated code refers to by name.
     :return: Function that represents that can be used to calculate the values of exprs.
     """
-    namespace = dict(namespace or {})
     cses, _exprs = [], exprs
     cse_pairs, numer_simplified, denom_simplified = None, None, None
 
     flattened_exprs = flatten(exprs)
-    missing = _elementary_function_names(flattened_exprs) - namespace.keys()
-    if missing:
-        raise NameError(f"The generated code calls {', '.join(sorted(missing))}; give the algebra an implementation, e.g. Algebra(..., namespace={{'cos': numpy.cos}}).")
     if exprs and all(isinstance(e, RationalPolynomial) for e in flattened_exprs):
         if cse:
             non_unit = [e for e in flattened_exprs if e.denom != 1]
@@ -628,8 +641,12 @@ def lambdify(
     iterable_args = tuple(args.values())
     funcstr = func_printer.doprint(funcname, iterable_args, names, _exprs, cses=cses, output_mv_idx=output_mv_idx)
 
-    # Provide lambda expression with builtins, and compatible implementation of range
-    namespace = {'builtins': builtins, 'range': range, **namespace, **(printer.namespace if hasattr(printer, 'namespace') else {})}
+    if namespace is None:
+        namespace = {}
+    namespace.setdefault('builtins', builtins)
+    namespace.setdefault('range', range)
+    if hasattr(printer, 'namespace'):
+        namespace = {**namespace, **printer.namespace}
 
     func = _compile_and_cache(funcstr, funcname, namespace)
     func.__module__ = __name__

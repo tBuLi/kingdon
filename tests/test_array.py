@@ -211,7 +211,7 @@ def test_elementary_functions_use_the_array_namespace():
 
     @algebra.geometric_function(symbolic=True)
     def f(x: Vector):
-        return algebra.scalar([algebra.elementary.cos((x | algebra.blades.e1).e)])
+        return algebra.scalar([algebra.codegen.cos((x | algebra.blades.e1).e)])
 
     angles = jax.numpy.asarray([-0.8, 0., 0.4])
     assert allclose(jax.jit(lambda a: f(algebra.vector([a, 0 * a])).e)(angles), jax.numpy.cos(angles))

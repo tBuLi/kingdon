@@ -15,7 +15,7 @@ import sympy as sp
 from sympy.utilities.iterables import iterable
 
 import kingdon.operators as ops
-from kingdon.elementary_function import zeros_like
+from kingdon.runtime import zeros_like
 from kingdon.polynomial import RationalPolynomial
 if TYPE_CHECKING:
     from typing import Self
@@ -1222,7 +1222,7 @@ def _functions(x, *coefficients):
     that codegen builds code. Otherwise return the runtime
     implementations in the namespace of the algebra.
     """
-    return x.algebra.elementary if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients) else x.algebra.namespace
+    return x.algebra.codegen if any(isinstance(c, (RationalPolynomial, MultiVector)) for c in coefficients) else x.algebra.runtime
 
 
 def _union_keys(mvs: list[MultiVector]) -> tuple[int, ...]:

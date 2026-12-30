@@ -40,6 +40,6 @@ API Reference
    :maxdepth: 1
 
    codegen
-   elementary_function
+   runtime
    polynomial
    taperecorder

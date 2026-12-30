@@ -39,7 +39,7 @@ import kingdon.operators as ops
 from kingdon.codegen import (CompiledExpression, DirectExpression, SymbolicPass,
                              compile_symbolic_pass, do_compile, do_symbolic_pass,
                              kernel_entries, open_output_index, resolve_layout)
-from kingdon.elementary_function import zeros
+from kingdon.runtime import zeros
 from kingdon.multivector import MultiVector, MultiVectorType, Scalar, Shape, Vector
 from kingdon.polynomial import RationalPolynomial, extract_coefficients, rat_poly_names
 from kingdon.taperecorder import TapeRecorder
@@ -561,7 +561,7 @@ class GeometricFunction:
         zero = sum(0 * c for c in coefficients)
         if batch := self._batch_shape:
             candidates = (zero, *(c for mv in self.arguments if not isinstance(mv, MultiVectorType) for c in mv.values()))
-            x = next((c for c in candidates if getattr(c, 'shape', ())), self.algebra.namespace['asarray'](0))
+            x = next((c for c in candidates if getattr(c, 'shape', ())), self.algebra.runtime['asarray'](0))
             zero = zero + zeros(x, batch)
         mvtype, out = code.mvtype, {key: i for i, key in enumerate(code.keys_out)}
 

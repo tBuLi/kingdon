@@ -395,15 +395,15 @@ def test_namespace_overrides_only_supplied_functions(namespace, cos):
 
     @alg.geometric_function(symbolic=True)
     def f(x: Scalar):
-        return alg.scalar([alg.elementary.cos(x.e) + alg.elementary.sin(x.e)])
+        return alg.scalar([alg.codegen.cos(x.e) + alg.codegen.sin(x.e)])
 
     assert np.isclose(f(0.5).e, cos(0.5) + np.sin(0.5))
 
 
 def test_array_namespace_keeps_kingdon_functions():
     alg = Algebra(2, namespace=np)
-    assert alg.namespace['cos'] is np.cos
-    assert alg.namespace['linalg'] is np.linalg
+    assert alg.runtime['cos'] is np.cos
+    assert alg.runtime['linalg'] is np.linalg
 
     @alg.geometric_function(symbolic=True)
     def rotor(b: Bivector):
@@ -413,27 +413,47 @@ def test_array_namespace_keeps_kingdon_functions():
     assert same(rotor(b), b.exp())
 
 
-def test_elementary_function_needs_an_implementation():
-    alg = Algebra(3)
-    alg.elementary('tanh')
-
-    @alg.geometric_function(symbolic=True)
-    def f(x: Vector):
-        return alg.scalar([alg.elementary.tanh((x | alg.blades.e1).e)])
-
-    with pytest.raises(NameError, match='tanh'):
-        f(alg.vector([1, 0, 0]))
-
-
-def test_registered_elementary_function_differentiates():
-    alg = Algebra(1, namespace={'tanh': np.tanh})
-    alg.elementary('tanh', lambda x: 1 - alg.elementary.tanh(x) ** 2)
+def test_elementary_function_uses_the_current_runtime_implementation():
+    alg = Algebra(1)
 
     @alg.geometric_function(symbolic=True)
     def f(x: Scalar):
-        return alg.scalar([alg.elementary.tanh(x.e)])
+        return alg.scalar([alg.codegen.my_function(x.e)])
 
-    assert same((alg.derivative(Scalar) * f)(0.5), alg.scalar([1 - np.tanh(0.5) ** 2]))
+    with pytest.raises(NameError):
+        f(2)
+    alg.runtime['my_function'] = lambda x: x + 1
+    assert f(2).e == 3
+    alg.runtime['my_function'] = lambda x: x * 2
+    assert f(2).e == 4
+
+
+def test_elementary_function_without_cse():
+    alg = Algebra(1, cse=False, namespace={'my_function': lambda x: x + 1})
+
+    @alg.geometric_function(symbolic=True)
+    def f(x: Scalar):
+        return alg.scalar([alg.codegen.my_function(x.e)])
+
+    assert f(2).e == 3
+
+
+@pytest.mark.parametrize('register_derivative', [False, True])
+def test_elementary_function_only_needs_a_derivative_for_differentiation(register_derivative):
+    alg = Algebra(1, namespace={'my_cube': lambda x: x ** 3})
+    if register_derivative:
+        alg.codegen.register_derivative('my_cube', lambda x: 3 * x ** 2)
+
+    @alg.geometric_function(symbolic=True)
+    def f(x: Scalar):
+        return alg.scalar([alg.codegen.my_cube(x.e)])
+
+    assert f(2).e == 8
+    if register_derivative:
+        assert (alg.derivative(Scalar) * f)(2).e == 12
+    else:
+        with pytest.raises(TypeError):
+            (alg.derivative(Scalar) * f)(2)
 
 
 @alg.geometric_function(symbolic=True)
@@ -459,7 +479,7 @@ def test_nested_directional_derivatives_give_mixed_partials(symbolic):
 
     @alg.geometric_function(symbolic=symbolic)
     def f(x: Vector):
-        return alg.scalar([alg.elementary.cos((x | e1).e) * (x | e2).e ** 2])
+        return alg.scalar([alg.codegen.cos((x | e1).e) * (x | e2).e ** 2])
 
     d1, d2 = e1 | alg.derivative(Vector), e2 | alg.derivative(Vector)
     x = alg.vector([0.3, 1, 0])

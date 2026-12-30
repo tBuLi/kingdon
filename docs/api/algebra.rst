@@ -13,7 +13,6 @@ Algebras
    :nosignatures:
 
    Algebra
-   ElementaryFunctions
 
 Helpers
 -------

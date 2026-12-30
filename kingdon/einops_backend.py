@@ -45,7 +45,7 @@ def _zeros_like(x):
     The einops backends offer no way to create a tensor, so we make one out of `x` itself:
     give it an axis of length zero and then sum over that axis. Summing nothing is exactly
     zero, and since the values of `x` are never read this holds even if they are :code:`NaN`.
-    Unlike :func:`~kingdon.elementary_function.zeros_like` this goes through the einops primitives,
+    Unlike :func:`~kingdon.runtime.zeros_like` this goes through the einops primitives,
     which also reach the array types that do not expose the python array API.
     """
     backend = get_backend(x)

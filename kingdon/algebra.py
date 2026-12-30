@@ -4,7 +4,7 @@ import operator
 import re
 from itertools import product
 from functools import partial, reduce, cached_property
-from collections import ChainMap, Counter
+from collections import Counter
 from dataclasses import dataclass, field, fields, InitVar
 from collections.abc import Mapping, Callable
 from types import ModuleType, new_class
@@ -13,6 +13,7 @@ import warnings
 import sympy
 
 from kingdon.codegen import (
+    CodegenNamespace,
     do_compile_symbolic,
     do_compile,
 )
@@ -20,8 +21,8 @@ import kingdon.operators as ops
 from kingdon.derivative import DifferentialOperator
 from kingdon.operator_dict import AlgebraError, GeometricFunction, OperatorDict, call_directly, compile_recorded, _evaluation_extensor, _geometric_function_of
 from kingdon.taperecorder import TapeRecorder
-from kingdon.polynomial import RationalPolynomial, elementary_function, cos, sin, sqrt, stumpff, atan2c
-from kingdon.elementary_function import NAMESPACE, values_asarray
+from kingdon.polynomial import RationalPolynomial
+from kingdon.runtime import default_values_asarray, runtime_namespace
 from kingdon.matrixreps import matrix_rep
 from kingdon.multivector import (
     MultiVector, MultiVectorType,
@@ -34,24 +35,6 @@ from kingdon.codegen import resolve_layout, CompiledExpression, lambdify, return
 operation_field = partial(field, default_factory=dict, init=False, repr=False, compare=False)
 
 KVECTORS = [Scalar, Vector, Bivector, Trivector, Quadvector, Pentavector, Hexavector, Heptavector, Octovector]
-
-
-class ElementaryFunctions(dict):
-    """The elementary functions of an algebra, by name, for use inside
-    geometric functions. Calling it registers one, as in
-    alg.elementary('cos', lambda x: -alg.elementary.sin(x)) with one partial
-    derivative for each variable argument, and
-    attribute access looks one up, as in alg.elementary.cos.
-    """
-    def __call__(self, name: str, *partials: Callable) -> Callable:
-        self[name] = elementary_function(name, *partials)
-        return self[name]
-
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(f'No elementary function {name} is registered.') from None
 
 
 @dataclass
@@ -147,11 +130,9 @@ class Algebra:
     outercos: GeometricFunction = operation_field(metadata={'codegen': ops.outercos})
     outertan: GeometricFunction = operation_field(metadata={'codegen': ops.outertan})
     registry: dict = field(default_factory=dict, repr=False, compare=False)  # Dict of all operators, which are geometric functions. Should be extended using Algebra.add_operator
-    namespace: Mapping | ModuleType | None = field(default=None, repr=False, compare=False)
-    elementary: ElementaryFunctions = field(init=False, repr=False, compare=False)  # The elementary functions for use inside geometric functions, see __post_init__.
-    # The names generated code sees when it runs on coefficients, and during the symbolic pass of another geometric function, see :meth:`_define`.
-    _runtime_names: ChainMap = field(init=False, repr=False, compare=False)
-    _codegen_names: ChainMap = field(init=False, repr=False, compare=False)
+    namespace: InitVar[Mapping | ModuleType | None] = None
+    runtime: dict = field(init=False, repr=False, compare=False)
+    codegen: CodegenNamespace = field(default_factory=CodegenNamespace, init=False, repr=False, compare=False)
     _evaluation_extensors: dict = field(default_factory=dict, init=False, repr=False, compare=False)  # The evaluation extensors, one per output and input types, see :meth:`_evaluation_extensor`.
 
     # Mappings from binary to canonical reps. e.g. 0b01 = 1 <-> 'e1', 0b11 = 3 <-> 'e12'.
@@ -189,21 +170,16 @@ class Algebra:
     blades: "BladeDict" = field(init=False, repr=False, compare=False)
     pss: object = field(init=False, repr=False, compare=False)
 
-    def __post_init__(self, graded, extra_types):
+    def __post_init__(self, namespace, graded, extra_types):
         if graded is not None:
             warnings.warn("The graded argument has been renamed to full_layout.", FutureWarning, stacklevel=2)
             self.full_layout = graded
 
-        overrides = self.namespace
-        if overrides is not None and not isinstance(overrides, Mapping):
-            overrides = {name: value for name, value in vars(overrides).items() if not name.startswith('_')}
-        self.namespace = {**NAMESPACE, **(overrides or {})}
+        self.runtime = runtime_namespace(namespace)
         if self.values_asarray is None:
-            self.values_asarray = partial(values_asarray, xp=self.namespace) if 'stack' in self.namespace else (overrides or {}).get('asarray', list)
-        self.elementary = ElementaryFunctions(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
-        self._runtime_names, self._codegen_names = ChainMap({}, self.namespace), ChainMap({}, self.elementary)
+            self.values_asarray = default_values_asarray(self.runtime)
         if self.lambdifier is None:
-            self.lambdifier = partial(lambdify, namespace=self._runtime_names)
+            self.lambdifier = partial(lambdify, namespace=self.runtime)
 
         if self.signature is not None:
             counts = Counter(self.signature)
@@ -475,16 +451,20 @@ class Algebra:
         Make `runtime` the value of `name` in generated code that runs
         on coefficients, of any type, and `codegen` its value during the
         symbolic pass of another geometric function, and return the
-        name used. If `name` already means something else, a number is
-        appended to it. Defining the same `runtime` under the same
-        `name` again returns that name, so recording a geometric
-        function twice does not store it twice. This is the internal
-        interface through which other kingdon modules add names.
+        name used, which starts with an underscore. If `name` already
+        means something else, a number is appended to it. Defining the
+        same `runtime` under the same `name` again returns that name, so
+        recording a geometric function twice does not store it twice.
+        This is the internal interface through which other kingdon
+        modules add names.
         """
-        new, i = name, len(self._runtime_names.maps[0])
-        while self._runtime_names.setdefault(new, runtime) is not runtime:
-            new, i = f'{name}{i}', i + 1
-        self._codegen_names[new] = codegen
+        new, i = f'_{name}', len(self.runtime)
+        while new in self.runtime or new in self.codegen:
+            if self.runtime.get(new) is runtime:
+                return new
+            new, i = f'_{name}{i}', i + 1
+        self.runtime[new] = runtime
+        self.codegen[new] = codegen
         return new
 
     def _evaluation_extensor(self, output: type, inputs: tuple[type]) -> GeometricFunction:
