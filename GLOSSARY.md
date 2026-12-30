@@ -66,13 +66,22 @@ _Avoid_: symbolic, which SymPy coefficients also are
 A **geometric function** that is linear in each argument while the others are held fixed, including in every **fixed component** of its output. A **fixed component** can supply the factor for its argument, so linearity is in homogeneous coordinates. For example, `a * b` is an extensor, while `a + b` is linear but not an extensor.
 _Avoid_: multilinear map
 
+**Tensor**:
+An **extensor** whose arguments are vectors. Its value may be a multivector of mixed grade. For vector arguments, `a * b` is a tensor. The same product on arbitrary multivectors is an extensor.
+
+**Grade of a tensor**:
+A **tensor** has grade `s` if its values are all `s`-vectors. A scalar-valued tensor is a **multilinear form**.
+
+**Rank of a tensor**:
+The **degree** plus the **grade of the tensor**. For vector arguments, `a | b` has degree two and rank two, while `a ^ b` has degree two and rank four. For mixed grades, each homogeneous part has its own rank.
+
 **Open argument**:
 An argument a geometric function still needs.
 _Avoid_: slot
 
-**Arity**:
-The number of open arguments of a geometric function.
-_Avoid_: degree
+**Degree**:
+The number of **open arguments** of a geometric function. Hestenes and Sobczyk use degree for tensors and extensors. Kingdon extends this count to nonlinear functions, so `x ↦ x ** 2` has degree one. Currying one argument lowers the degree by one.
+_Avoid_: arity
 
 **Specialization**:
 A geometric function with declared input types, with the same open arguments as the geometric function it came from. The types describe the inputs that its kernel, shape and outermorphism are for. A multivector instance given as input must be of its declared type or an **algebraic subtype** of it, and so must the type when specializing again.
@@ -104,11 +113,11 @@ A geometric function whose output is that of another raised to a power, so `f **
 A geometric function composed with itself `n` times. For an **extensor** with identical input and output layouts and no **fixed components**, its kernel is the `n`th power of the original's kernel as a matrix.
 
 **Solution of an extensor equation**:
-For an **extensor** `f` with one **open argument**, the solution of `f(x) = b` is the multivector `x` of its declared input type, even when the input and output **layouts** differ. For an **extensor** `g` of any **arity** on the right, the solution is a **geometric function** `h` with the open arguments of `g` such that `f(h(...)) = g(...)`.
+For an **extensor** `f` with one **open argument**, the solution of `f(x) = b` is the multivector `x` of its declared input type, even when the input and output **layouts** differ. For an **extensor** `g` of any **degree** on the right, the solution is a **geometric function** `h` with the open arguments of `g` such that `f(h(...)) = g(...)`.
 The right-hand side must be convertible to the output type of `f`. The **shapes** of both sides broadcast.
 
 **Kernel**:
-The coefficients of an **extensor** as a multivector of its output type, with one axis per input spanning its full **layout**, including **fixed components**. The kernel stores only **free components** of the output, but calling it with multivectors must reproduce the entire output of the extensor, including its **fixed components**. Called with input types it gives its extensor.
+Kingdon’s representation of the coefficients of an **extensor** as a multivector of its output type, with one axis per input spanning its full **layout**, including **fixed components**. The kernel stores only **free components** of the output, but calling it with multivectors must reproduce the entire output of the extensor, including its **fixed components**. Called with input types it gives its extensor.
 _Avoid_: matrix, null space
 
 **Evaluation extensor**:
@@ -119,7 +128,7 @@ _Avoid_: evaluation map, kernel contraction
 The array dimensions a geometric function inherits from its curried arguments.
 
 **Outermorphism**:
-The extension of an extensor from vectors to vectors to all grades, such that `f(a ^ b) == f(a) ^ f(b)`.
+The unique linear extension of a vector-to-vector linear transformation to all grades that fixes scalars and preserves the outer product, so `f(a ^ b) == f(a) ^ f(b)`.
 
 **Symbolic pass**:
 One run of the Python function that defines a geometric function, on symbolic multivectors of given input types and keys. The result is the output of the geometric function, with the output type and layout resolved. Evaluation, currying and kernel extraction share a pass when they use the same symbols, input types, keys and unrolled dimensions. Currying and kernel extraction use RationalPolynomials. For the kernel, this symbolic pass is for the whole layout of the declared types. A composition and an outermorphism are geometric functions with a new defining Python function. The symbolic pass of this new Python function runs the defining Python functions of the operands.
@@ -149,8 +158,25 @@ The **differential operator** formed by wedging the vector derivatives of indepe
 **Constant coefficient of a differential operator**:
 A value held fixed when the **differential operator** acts on a **geometric function**. A multivector coefficient retains its position in each product.
 
+**Shape operator**:
+The **extensor** $S(A) = \dot{\partial}\dot{P}(A)$ describes how the tangent projection $P$ changes along the manifold. The dots mean that the vector derivative acts only on $P$, holding the multivector $A$ fixed.
+
+**Shape tensor**:
+The restriction of the **shape operator** to ambient vectors, $S(a) = S_a + N \cdot a$. The tangent component of $a$ contributes the **shape bivector** and the normal component contributes a scalar through the **spur** $N$.
+
 **Shape bivector**:
-For a tangent direction at a point, the inverse unit tangent blade times its directional derivative there. It describes how the tangent blade turns along that direction.
+For a tangent vector $a$ and unit tangent blade $I$, $S_a = I^{-1}(a \cdot \partial)I$ describes how the tangent space turns as we move along $a$.
+
+**Spur**:
+The normal vector $N = \partial_a S_a$ sums the normal curvatures along an orthonormal tangent frame. Here $\partial_a$ differentiates with respect to the direction $a$.
 
 **Covariant derivative**:
 For a tangent multivector field on an embedded manifold, the tangent projection of its directional derivative.
+
+### Terminology sources
+
+Hestenes and Sobczyk define tensor, extensor, degree, grade and rank in *Clifford Algebra to Geometric Calculus* (1984), §3-10, pp. 131–132. Section 2-3, equation (3.6b), gives the simplicial derivative and §3-1 defines the outermorphism.
+
+For the shape of an embedded manifold, see Hestenes and Sobczyk, §4-2, and Hestenes, [*The Shape of Differential Geometry in Geometric Calculus*](https://davidhestenes.net/geocalc/pdf/Shape%20in%20GC-2012.pdf#page=10), pp. 10–11.
+
+Fernández, Moya and Rodrigues Jr. call an extensor of degree `k` a *general k-extensor* in [*Extensors*](https://arxiv.org/abs/math-ph/0212046), §2, and [*Extensors in Geometric Algebra*](https://arxiv.org/abs/math/0501558), §2. Their `(p, q)`-extensor takes one `p`-vector to a `q`-vector, so its degree is one.
