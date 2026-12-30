@@ -4,14 +4,14 @@ Geometric functions
 
 Each operator in :code:`kingdon` is a *geometric function*: a function from multivectors to a multivector.
 You can call a geometric function, restrict it to specific input types, curry it, compose it with other geometric functions, and get its kernel if it is an extensor.
-You make a geometric function with :meth:`~kingdon.algebra.Algebra.add_operator`.
+Use :meth:`~kingdon.algebra.Algebra.geometric_function` for a standalone function, or :meth:`~kingdon.algebra.Algebra.add_operator` to register it on the algebra.
 The built-in operators, such as :code:`alg.gp` and :code:`alg.sw`, are geometric functions too.
 
 ::
 
     >>> from kingdon import Algebra, MultiVector, Vector, Bivector
     >>> alg = Algebra(2)
-    >>> @alg.add_operator(symbolic=True)
+    >>> @alg.geometric_function
     ... def f(a, b, c):
     ...     return a * b * c
     >>> f
@@ -22,12 +22,12 @@ The built-in operators, such as :code:`alg.gp` and :code:`alg.sw`, are geometric
 A geometric function prints each argument in its position.
 An argument that the geometric function still needs is an *open argument*, and it prints as its type.
 An argument without a declared type hint defaults to type :code:`MultiVector`.
-The number of open arguments of a geometric function is its *arity*.
+The number of open arguments of a geometric function is its *degree*.
 
 Kingdon generates the code of a geometric function at the first call with given types and keys of the inputs.
 
 .. note::
-    All of this works with :code:`symbolic=True` and with the default :code:`symbolic=False`, in small and in large algebras.
+    Both decorators default to :code:`symbolic=False`. In a large algebra, custom functions require :code:`symbolic=True`.
     The only difference is what currying calculates in advance: a geometric function without a symbolic compile calculates nothing, see `Partial application`_.
 
 Evaluation
@@ -49,16 +49,14 @@ The result is a new geometric function with the same number of open arguments bu
     True
 
 A specialization says which input layouts the kernel, the shape and the outermorphism of the geometric function are for.
-However, it describes and does not check, consistent with type hints Python: :code:`m` still works on any multivector, and runs the same generated code as :code:`f`.
+It also enforces them by :ref:`algebraic typing <types:Algebraic typing>`: in 3DPGA :code:`Trivector` accepts a point, while a bivector raises a :class:`TypeError`.
 The goal of specialization will become clear once we start computing kernels.
 
 Currying
 --------
 
-When you give a number of multivector instance less than the arity of the geometric function, 
-the geometric function uses it as the value of that argument, while leaving the others open.
+Supplying a multivector for one open argument lowers the degree of the geometric function by one.
 This is *currying*.
-The result is a geometric function with one open argument fewer.
 Give :code:`None` to skip an argument, for example to curry the second argument.
 (You can also skip with a specific type to specialize and curry at the same time.)
 
@@ -82,8 +80,7 @@ Currying works for any coefficient type, such as numbers, arrays and :mod:`sympy
 A curried :code:`torch` tensor stays in the autograd graph.
 The geometric function keeps a copy of the value, so a later change of :code:`a` in place does not change :code:`f(a)`.
 
-If the curried argument enters the operation non-linearly, 
-currying has the benefit of making each call cheaper.
+With symbolic compilation, currying can make each call cheaper when the curried argument enters the operation non-linearly.
 For example, in the sandwich product :code:`R >> y`, the rotor :code:`R` enters two times.
 Kingdon calculates the parts of the calculation that use only :code:`R` one time, and uses them again in each call.
 These parts are the *curried coefficients*, :code:`K_0` and :code:`K_1` in the generated code:
@@ -148,8 +145,8 @@ The only difference is that there is no performance improvement due to currying.
     >>> p(a).kernel.shape
     MultiVector[(4,)]
 
-A large algebra has no multivector types, so a specialization describes nothing there.
-An operator that you make with :code:`add_operator(symbolic=True)` curries in a large algebra too.
+A large algebra has no multivector types, so a specialization enforces nothing there.
+A function that you make with :code:`@alg.geometric_function(symbolic=True)` curries in a large algebra too.
 
 Shape
 -----
@@ -192,22 +189,29 @@ This also makes a product of extensors an extensor.
 A multivector operand is curried, so :code:`R >> f` is the geometric function :code:`(a, b, c) -> R >> f(a, b, c)`.
 A sum or difference of two geometric functions is different, because the two share their open arguments.
 Thus :code:`double + rotate` has one open argument, with the declared type of the first geometric function.
-The two geometric functions must have the same arity, or the sum raises a :class:`TypeError`.
+The two geometric functions must have the same degree, or the sum raises a :class:`TypeError`.
 A decorated operator takes the open arguments of each geometric function in sequence, even when its function adds the outputs.
 
-The *power* :code:`f ** n` applies a geometric function to its own output :code:`n` times.
-Thus :code:`(f ** 2)(x)` is :code:`f(f(x))`, and :code:`f ** 0` is the identity.
-This is different from :code:`f * f`, which has two open arguments.
-Negative and fractional powers raise a :class:`ValueError`, because they are kept for the inverse and the roots of a geometric function, which are yet to be implemented.
+A unary operator or multivector method also acts on the output,
+and keeps the open arguments of its operand.
+Thus :code:`~f` is :code:`x -> ~f(x)` and :code:`f.normalized()` is :code:`x -> f(x).normalized()`.
+The *power* :code:`f ** 2` is :code:`x -> f(x) ** 2`.
+This differs from :code:`f * f`, which has two open arguments.
+
+To apply a geometric function to its own output :code:`n` times, use :func:`kingdon.linalg.matrix_power`.
+For an extensor this raises the matrix of its kernel to the power :code:`n`.
+A negative or fractional :code:`n` raises a :class:`ValueError`,
+and a geometric function that is not an extensor raises a :class:`TypeError`.
 
 ::
 
-    >>> (rotate ** 2)(a) == rotate(rotate(a))
+    >>> from kingdon.linalg import matrix_power
+    >>> (rotate ** 2)(a) == rotate(a) ** 2
     True
-    >>> (rotate ** 0)(a) == a
+    >>> matrix_power(rotate, 2)(a) == rotate(rotate(a))
     True
-
-:code:`-f`, :code:`f.neg()` and :code:`alg.neg(f)` negate the output of a geometric function pointwise, so :code:`(-f)(*args) == -f(*args)`.
+    >>> matrix_power(rotate, 0)(a) == a
+    True
 
 Extensors and the kernel
 ------------------------
@@ -393,3 +397,25 @@ To rotate a bivector :code:`B`, use :code:`R >> B` and not :code:`(R >> Vector).
 :code:`R >> B` compiles faster, and it is easier to read.
 The outermorphism does fewer operations in each call: for a full rotor in :code:`Algebra(3)`, it does 9 multiplications, while :code:`R >> B` does 18.
 But with floats the call itself takes most of the time, so the outermorphism can only be faster for a batch.
+
+Elementary functions
+--------------------
+
+Use :code:`alg.codegen` to call functions such as :code:`cos` or :code:`tanh` inside a geometric function,
+and define the geometric function with :code:`symbolic=True`.
+Pass the library that implements them as :code:`namespace`::
+
+    >>> from kingdon import Scalar
+    >>> alg = Algebra(3, namespace=np)
+    >>> @alg.geometric_function(symbolic=True)
+    ... def f(x: Scalar):
+    ...     return alg.scalar([alg.codegen.tanh(x.e)])
+
+To use your own implementation, pass a dictionary such as :code:`Algebra(3, namespace={'tanh': my_tanh})`.
+
+To differentiate a function that kingdon has no derivative for, register one before you use the function.
+Give one partial derivative per argument::
+
+    >>> alg.codegen.register_derivative('tanh', lambda x: 1 - alg.codegen.tanh(x) ** 2)
+    >>> df = alg.derivative(Scalar) * f
+    >>> assert np.isclose(df(0.5).e, 1 - np.tanh(0.5) ** 2)

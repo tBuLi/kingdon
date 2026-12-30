@@ -936,7 +936,7 @@ def test_compile_operator_existence(symbolic):
     operators = alg.registry.copy()
     for op_name, op_dict in operators.items():
         if op_name == 'sqrt': continue  # Do not agree because one actually does the sqrt while the other postpones.
-        if op_dict.arity == 1:
+        if op_dict.degree == 1:
             def myfunc(x):
                 return getattr(x, op_name)()
 
@@ -948,6 +948,15 @@ def test_compile_operator_existence(symbolic):
                 return getattr(x, op_name)(y)
             myfunc_compiled = alg.add_operator(myfunc, symbolic=symbolic)
             assert not myfunc_compiled(u, v) - myfunc(u, v)
+
+
+def test_compiled_array_constant_belongs_to_the_input_algebra():
+    alg = Algebra(2)
+    constant = Algebra(2).multivector(np.array([1., 2., 3., 4.]))
+    f = alg.compile(lambda x: constant, alg.vector(name='x'))
+    result = f(alg.vector([1, 2]))
+    assert result.algebra is alg
+    assert np.array_equal(result.values(), constant.values())
 
 
 @pytest.mark.parametrize("symbolic", [True, False])
@@ -978,9 +987,9 @@ def test_compile_basics(symbolic):
         uv = add(u, v)
         return square(uv) + double(u)
 
-    assert square(u) == square.operator.codegen(u)
-    assert double(u) == double.operator.codegen(u)
-    assert add(u, v) == add.operator.codegen(u, v)
+    assert square(u) == square.operator_dict.codegen(u)
+    assert double(u) == double.operator_dict.codegen(u)
+    assert add(u, v) == add.operator_dict.codegen(u, v)
     assert grade_select(u) == u.grade(1, 2)
     assert not (coupled(u, v) - ((u + v) ** 2 + 2 * u))
 
@@ -1138,18 +1147,25 @@ def test_exp_coefficient_types():
             assert np.allclose(B.exp().log().e12, value)
 
 def test_exp_log_with_given_functions():
-    """ When the user gives their own functions to exp and log, those are used instead of the ones kingdon would choose. """
+    """ When the user gives their own functions to exp and log, those are used instead of the ones kingdon would choose, with a deprecation warning. """
     B = Algebra(2).bivector(e12=np.array([0.3, -1.2]))
-    R = B.exp(cosh=np.cos, sinhc=lambda l: np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
+    with pytest.warns(FutureWarning, match='namespace'):
+        R = B.exp(cosh=np.cos, sinhc=lambda l: np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
     assert np.allclose(R.e, np.cos(B.e12))
-    L = R.log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5)
+    with pytest.warns(FutureWarning, match='namespace'):
+        L = R.log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5)
     assert np.allclose(L.e12, B.e12)
     boost = Algebra(1, 1).bivector(e12=np.array([0.3, -1.2]))
-    assert np.allclose(boost.exp().log(atanh=np.arctanh, sqrt=np.sqrt).e12, boost.e12)
+    with pytest.warns(FutureWarning, match='namespace'):
+        recovered = boost.exp().log(atanh=np.arctanh, sqrt=np.sqrt).e12
+    assert np.allclose(recovered, boost.e12)
     # Rotations beyond a quarter turn come back, and so do complex ones.
     angles = np.array([2.5, -3., 0.5 + 0.3j])
-    assert np.allclose(Algebra(2).bivector(e12=angles).exp().log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5).e12, angles)
-    doubled = Algebra(2).bivector(e12=1.).exp(cosh=lambda l: 2 * np.cos(l), sinhc=lambda l: 2 * np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
+    with pytest.warns(FutureWarning, match='namespace'):
+        recovered = Algebra(2).bivector(e12=angles).exp().log(atanh=np.arctan, sqrt=lambda s: (-s) ** 0.5).e12
+    assert np.allclose(recovered, angles)
+    with pytest.warns(FutureWarning, match='namespace'):
+        doubled = Algebra(2).bivector(e12=1.).exp(cosh=lambda l: 2 * np.cos(l), sinhc=lambda l: 2 * np.sinc(l / np.pi), sqrt=lambda s: (-s) ** 0.5)
     assert np.allclose(doubled.values(), [2 * np.cos(1), 2 * np.sin(1)])
 
 def test_exp_log_not_simple():
@@ -1366,7 +1382,7 @@ def test_large():
         if op_name in ['proj', 'sw']:
             continue # These are defined in terms of other operators and thus do not have to be tested separately.
 
-        if op_small.arity == 1:
+        if op_small.degree == 1:
             xy_large = op_large(x)
             xy_small = op_small(x)
         else:

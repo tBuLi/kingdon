@@ -1,5 +1,6 @@
 from collections import OrderedDict
 
+import numpy as np
 import pytest
 
 from kingdon import (
@@ -247,6 +248,22 @@ def test_asmvtype_incompatible(pga3d, source_type, target_type):
     source = source_type.fromname(pga3d, 'x')
     with pytest.raises(TypeError):
         source.asmvtype(target_type)
+
+
+@pytest.mark.parametrize("source", [
+    lambda alg: alg.direction([1, 2, 3]),
+    lambda alg: alg.direction(e032=1),
+    lambda alg: alg.trivector(e032=1, e123=1),
+])
+def test_asmvtype_requires_the_source_to_fix_the_point_weight(pga3d, source):
+    mv = source(pga3d)
+    with pytest.raises(TypeError):
+        mv.asmvtype(Point)
+    points = pga3d.point(np.ones((3, 1)))
+    with pytest.raises(TypeError):
+        points[0] = mv
+    with pytest.raises(TypeError):
+        points[0].set(mv)
 
 
 @pytest.mark.parametrize(

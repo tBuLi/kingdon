@@ -84,6 +84,7 @@ Cite as
 
    arrays
    geom_funcs
+   calculus
    types
    examples/index
 

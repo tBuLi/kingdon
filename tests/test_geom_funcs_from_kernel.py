@@ -100,7 +100,7 @@ def test_output_type_with_a_fixed_component_gives_that_type(pga3d):
 
 
 def test_round_trip_reproduces_the_extensor(alg, pga3d):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def f(a, b):
         return a * b
 

@@ -1,7 +1,6 @@
 """
 Binding types and None to a geometric function: specialization and
-hints, which describe the arguments of a geometric function without
-checking them.
+hints, which enforce the types of the arguments of a geometric function.
 """
 import pytest
 
@@ -50,7 +49,6 @@ def z(alg):
 def test_type_narrows_an_argument_without_consuming_it(alg, x, y, z, symbolic):
     m = add_f(alg, symbolic)(Vector, Vector, Bivector)
     assert same(m(x, y, z), x * y * z)
-    assert same(m(z, y, z), z * y * z)
 
 
 def test_builtin_operators_specialize(alg, x, y, z):
@@ -58,7 +56,6 @@ def test_builtin_operators_specialize(alg, x, y, z):
     assert same(alg.sw(Bireflection, Vector)(R, x), R >> x)
     m = alg.reverse(Bivector)
     assert same(m(z), ~z)
-    assert same(m(x), ~x)
 
 
 def test_none_and_multivector_skip_an_unhinted_argument(alg):
@@ -71,7 +68,7 @@ def test_geom_func_prints_its_arguments_and_only_a_declared_output_type(alg, x, 
     f(x, y, z)
     assert repr(f) == 'f(MultiVector, MultiVector, MultiVector)'
 
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a: Vector, b: Bivector) -> Vector:
         return a | b
 
@@ -98,23 +95,32 @@ def test_too_many_arguments_raise_type_error_and_only_required_parameters_count_
         alg.ip(Vector, Bivector, Vector)
 
 
-def test_specialization_replaces_the_declared_type(pga3d):
+def test_specialization_only_narrows_the_declared_type(pga3d):
     m = add_f(pga3d)(Vector)
     assert repr(m(EVector)) == 'f(EVector, MultiVector, MultiVector)'
-    assert repr(m(Bivector)) == 'f(Bivector, MultiVector, MultiVector)'
+    with pytest.raises(TypeError):
+        m(Bivector)
+
+
+@pytest.mark.parametrize('symbolic', [True, False], ids=['symbolic', 'recorded'])
+def test_specialization_accepts_its_type_inside_another_geom_func(pga3d, symbolic):
+    point = sample(pga3d.point)
+    f = pga3d.geometric_function(lambda x: pga3d.reverse(Point)(x), symbolic=symbolic)
+    assert same(f(point), ~point)
 
 
 def test_string_hint_is_the_starting_specialization(alg, x, z):
-    @alg.add_operator(symbolic=True)
+    @alg.geometric_function
     def g(a: 'Vector', b):
         return a * b
 
     assert same(g(x, z), x * z)
-    assert same(g(z, x), z * x)
+    with pytest.raises(TypeError):
+        g(z, x)
 
 
 def test_specialization_does_not_cast_its_inputs(pga3d):
-    @pga3d.add_operator(symbolic=True)
+    @pga3d.geometric_function
     def identity(a):
         return a
 

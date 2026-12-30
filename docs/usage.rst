@@ -670,3 +670,15 @@ However, it is worth mentioning that when dealing with :ref:`usage:Numerical Mul
 the benefit of using `numba` actually disappears rapidly as the numpy arrays become larger, since then most of the time
 is spend in numpy routines anyway.
 So you need to experiment carefully if numba is right for you.
+
+Code that numba compiles can only call functions numba knows, and kingdon's generated code calls elementary functions by name,
+so give the algebra a namespace of elementary functions that numba can compile,
+such as :func:`~kingdon.runtime.sqrt` used by :meth:`~kingdon.multivector.MultiVector.norm`::
+
+    import numba
+    from numba.extending import register_jitable
+    from kingdon import Algebra
+    from kingdon.runtime import sqrt
+
+    namespace = {'sqrt': register_jitable(sqrt)}
+    alg = Algebra(3, 0, 1, wrapper=numba.njit, namespace=namespace)

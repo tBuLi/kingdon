@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import re
 import string
-from itertools import chain
 from typing import NamedTuple, TYPE_CHECKING
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -15,16 +14,41 @@ import inspect
 import builtins
 import keyword
 import copy
-from functools import partial
+import numbers
+from functools import partial, update_wrapper
+from types import FunctionType
 
 from sympy.utilities.iterables import iterable, flatten
 from sympy.printing.lambdarepr import LambdaPrinter
 from sympy import sympify
 
-from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial
-from kingdon.multivector import MultiVector, MultiVectorType, fits_type_shape
+from kingdon.polynomial import poly_cse, poly_format, Polynomial, RationalPolynomial, rat_poly_name, elementary_function, cos, sin, sqrt, stumpff, atan2c
+from kingdon.multivector import MultiVector, MultiVectorType, fits_type_layout, fits_type_shape
+from kingdon.taperecorder import TapeRecorder
 if TYPE_CHECKING:
     from kingdon.algebra import Algebra
+
+
+class CodegenNamespace(dict):
+    """Operations that build expressions during codegen."""
+
+    def __init__(self):
+        super().__init__(cos=cos, sin=sin, sqrt=sqrt, stumpff=stumpff, atan2c=atan2c)
+
+    def __missing__(self, name):
+        self[name] = elementary_function(name)
+        return self[name]
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return self[name]
+
+    def register_derivative(self, name: str, *partials: Callable):
+        """Give `name` one partial derivative per variable argument
+        in `partials` before generating code.
+        """
+        self[name] = elementary_function(name, *partials)
 
 
 class CompiledExpression(NamedTuple):
@@ -52,6 +76,8 @@ class CompiledExpression(NamedTuple):
 
     def __call__(self, *mvs):
         issymbolic = any(mv.issymbolic for mv in mvs)
+        if issymbolic:
+            mvs = constants_by_name(self.algebra, mvs)
         values_in = tuple(mv.values() if mv.keys() else () for mv in mvs)  # numba cannot infer the type of an empty list
         values_out = self.func(*values_in) if issymbolic else self.wrapped_func(*values_in)
         simplify = issymbolic and self.simplify and self.algebra.simp_func
@@ -75,6 +101,49 @@ class DirectExpression(CompiledExpression):
         return self.wrapped_func(*mvs)
 
 
+def constants_by_name(algebra: Algebra, mvs):
+    """
+    If any of `mvs` holds a RationalPolynomial, return `mvs` with the
+    values of the other multivectors replaced by RationalPolynomials
+    of new names. Values that are numbers or multivectors are kept.
+    If none of `mvs` holds a RationalPolynomial, return `mvs` as is.
+
+    Each replaced value is stored in `algebra` under its new name, so
+    generated code that uses the name finds the value when it runs.
+    Numbers are kept because generated code can contain them as they
+    are.
+    """
+    if not _holds_rat_poly(mvs):
+        return mvs
+    by_name = lambda v: v if isinstance(v, (numbers.Number, MultiVector)) else RationalPolynomial.fromname(algebra._define('constant', v, v))
+    return [mv if _holds_rat_poly(mv) else type(mv).fromkeysvalues(algebra, mv.keys(), [by_name(v) for v in mv.values()], raw=True) for mv in mvs]
+
+
+def returning_constants_by_name(algebra: Algebra, function):
+    """
+    Return a wrapper of `function` that applies
+    :func:`constants_by_name` to the multivector `function` returns.
+
+    This handles a `function` that returns a constant multivector as it
+    is, such as :code:`lambda x: c`.
+    """
+    def by_name(*mvs):
+        res = function(*mvs)
+        # mvs only come along so constants_by_name can see whether they hold a RationalPolynomial.
+        return constants_by_name(algebra, [*mvs, res])[-1] if isinstance(res, MultiVector) else res
+    return update_wrapper(by_name, function)
+
+
+def _holds_rat_poly(value) -> bool:
+    """
+    Return whether `value` is a RationalPolynomial, or a multivector,
+    list or array that contains one.
+    """
+    if isinstance(value, MultiVector):
+        value = value.values()
+    return isinstance(value, RationalPolynomial) or iterable(value) and any(map(_holds_rat_poly, value))
+
+
 def _simplified(mv: MultiVector) -> MultiVector:
     """
     :code:`mv` with the :code:`simp_func` of its algebra applied to its
@@ -86,7 +155,7 @@ def _simplified(mv: MultiVector) -> MultiVector:
     return mv.filter(mv.algebra.simp_func, map=True)
 
 
-def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, default: type = MultiVector, shape: tuple = ()):
+def resolve_layout(layouts: dict, res_layout: dict, default: type = MultiVector, shape: tuple = ()):
     """
     Look up the best-matching MVType for a given result layout from a set of registered types.
 
@@ -96,49 +165,27 @@ def resolve_layout(layouts: dict, res_layout: dict, MVType: type | None = None, 
         of a point).
     :param res_layout: the layout dict of the result whose type we are trying to
         identify, in the same ``{key: ... | number}`` form.
-    :param MVType: optional class used to restrict the search to that type and its subclasses.
     :param shape: the shape a type is allowed to be made of. A type made of ``Point[2]`` can only match if this starts with 2.
     :return: ``(cls, layout)`` for the best match, or ``(None, None)`` if no
         registered type matches.
 
-    A registered type is considered a *match* for the result if:
-
-    - all fixed constants in the type's layout agree with the result
-      (no conflicting fixed values, no fixed blades absent from the result);
-    - all free components in the result are also free in the type's layout
-      (the type doesn't fix something the result leaves open);
-    - all structural constants in the result are covered by the type's layout
-      (the type must know about every fixed blade the result carries).
-
-    When multiple types match, the most specific one wins: first minimising the
-    number of free slots in the registered layout that coincide with fixed values
+    A registered type matches if the result fits its layout, see
+    :func:`~kingdon.multivector.fits_type_layout`. When multiple types
+    match, the most specific one wins: first minimising the number of free slots in the registered layout that coincide with fixed values
     in the result (tighter structural match), then minimising free slots that fall
     outside the result entirely (smaller footprint). After that a type made of a longer
     shape wins, and then one that names more of its sizes. Ties are broken by
     registration order in ``layouts``.
     """
-    res_free = {k for k, v in res_layout.items() if v is Ellipsis}
     res_fixed_keys = {k for k, v in res_layout.items() if v is not Ellipsis}
-    res_fixed_items = {(k, v) for k, v in res_layout.items() if v is not Ellipsis}
-    res_keys = res_free | res_fixed_keys
 
     best_MVType, best_layout, best_cost = default, {}, None
     for cls, L in layouts.items():
-        if MVType is not None and not issubclass(cls, MVType):
-            continue
         type_shape = getattr(cls, '_type_shape', ())
-        if not fits_type_shape(type_shape, shape):
+        if not (fits_type_shape(type_shape, shape) and fits_type_layout(L, res_layout)):
             continue
         free = {k for k, v in L.items() if v is Ellipsis}
-        fixed_items = {(k, v) for k, v in L.items() if v is not Ellipsis}
-        all_keys = list(L.keys())
-        if not res_free.issubset(free):
-            continue
-        if not fixed_items.issubset(res_fixed_items):
-            continue
-        if not res_fixed_keys.issubset(all_keys):
-            continue
-        cost = (len(free & res_fixed_keys), len(free - res_keys), -len(type_shape), type_shape.count(None))
+        cost = (len(free & res_fixed_keys), len(free - res_layout.keys()), -len(type_shape), type_shape.count(None))
         if best_cost is None or cost < best_cost:
             best_MVType, best_layout, best_cost = cls, L, cost
             if cost[:2] == (0, 0) and not shape:
@@ -163,23 +210,18 @@ def _symbolic_layout(mv: MultiVector) -> dict:
 
 def _function_name(name: str, mvs) -> str:
     """ The name of the code generated for these multivectors, which is always an identifier. """
-    return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X') for mv in mvs)
+    return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv.type_number, 'X') for mv in mvs)
 
 
 @dataclass
 class SymbolicPass:
-    """
-    What a symbolic pass of a function gives, see :func:`do_symbolic_pass`.
-    :func:`do_compile_symbolic` lambdifies it into the code of an
-    operator. Currying extracts coefficients from its expressions before compilation.
-    """
-    name: str  # The name of the function to generate.
-    args: dict  # The symbols of each input multivector, by the name of its argument in that function.
-    keys: tuple[int]
-    exprs: list | tuple
-    mvtype: MultiVectorType
-    res_layout: dict | None
-    output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
+    """The symbolic inputs and resolved output of a geometric function."""
+    name: str
+    inputs: dict[str, MultiVector]
+    output: MultiVector
+    res_layout: dict | None = None  # Before type resolution, for matching shaped types.
+    # For .set(), output is the modified argument at this index and inputs retains the originals.
+    output_mv_idx: int | None = None
 
 
 def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
@@ -191,32 +233,27 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
     algebra = mvs[0].algebra
     mvs_orig = [copy.deepcopy(mv) for mv in mvs]
 
-    res = codegen(*(mv.asmvtype() for mv in mvs))
-
-    MVType = algebra.mvtype
-    output_mv_idx = None  # If codegen modified one of the mvs using set, this will be the index of the modified mv.
-    res_layout = None
-    if res is None:
+    output = codegen(*(mv.asmvtype() for mv in mvs))
+    if output is None:
+        res_layout = None
         output_mv_idx = next(i for i, mv in enumerate(mvs) if mv != mvs_orig[i])
-        res = mvs[output_mv_idx]
+        output = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
-        res_layout = _symbolic_layout(res)
+        output_mv_idx = None
+        output = output.asmvtype()
+        res_layout = _symbolic_layout(output)
         # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
-        unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)
-        shape = res.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
+        unrolled = any(mv.shape for mv in mvs)
+        shape = output.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
         MVType, layout = resolve_layout(algebra._type_layouts, res_layout, default=algebra.mvtype, shape=tuple(shape))
 
-        if layout:
-            # In full_layout mode the result carries every free component of its type.
-            res = dict(res.items())
-            res = {k: res.get(k, 0) for k, v in layout.items()
-                   if v == ... and (algebra.full_layout or k in res)}
+        items = dict(output.items())
+        keys = tuple(k for k, v in layout.items() if v is ... and (algebra.full_layout or k in items)) if layout else output.keys()
+        output = MVType.fromkeysvalues(algebra, keys, [items.get(k, 0) for k in keys], raw=True)
 
-    args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
-            for arg_name, arg in zip(string.ascii_uppercase, mvs)}
-    keys = () if output_mv_idx is not None else tuple(res.keys())
-    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx)
+    inputs = dict(zip(string.ascii_uppercase, mvs))
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), inputs, output, res_layout, output_mv_idx)
 
 
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
@@ -234,13 +271,35 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
     :return: Instance of :class:`CompiledExpression`.
     """
     symbolic_pass = do_symbolic_pass(codegen, *mvs, name=name)
-    return compile_symbolic_pass(symbolic_pass, mvs[0].algebra, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
+    return compile_symbolic_pass(symbolic_pass, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
 
 
-def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
+def compile_symbolic_pass(symbolic_pass: SymbolicPass, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
     """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
-    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic_pass.args, symbolic_pass.exprs, funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=symbolic_pass.output_mv_idx)
-    return CompiledExpression(algebra, symbolic_pass.keys, func, symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+    output = symbolic_pass.output
+    algebra = output.algebra
+    destination = symbolic_pass.output_mv_idx
+    args = {name: mv.values() for name, mv in symbolic_pass.inputs.items()}
+    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(args, output.values(), funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=destination)
+    keys = output.keys() if destination is None else ()
+    return CompiledExpression(algebra, keys, _codegen_twin(func, algebra), type(output), destination, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+
+
+def _codegen_twin(func, algebra):
+    """
+    :code:`func`, but running on the codegen names of the algebra,
+    such as its elementary functions, instead of their runtime
+    implementations when the input holds a RationalPolynomial, as in
+    the symbolic pass of another geometric function. Elementary
+    functions only build RationalPolynomials, so any other input runs
+    :code:`func` itself.
+    """
+    if not isinstance(func, FunctionType):
+        return func
+    # A custom lambdifier may supply globals of its own.
+    namespace = algebra.codegen if func.__globals__ is algebra.runtime else {**func.__globals__, **algebra.codegen}
+    twin = FunctionType(func.__code__, namespace, func.__name__, func.__defaults__, func.__closure__)
+    return update_wrapper(lambda *values: (twin if _holds_rat_poly(values) else func)(*values), func)
 
 
 def kernel_entries(exprs: list[RationalPolynomial], names: list[str], axes: list[dict[str, int]], fixed: list[tuple[int, float] | None]) -> dict | None:
@@ -301,16 +360,16 @@ def open_output_index(output, curried):
 def do_compile(codegen, *tapes, name=None, wrapper=None, values_asarray=None) -> CompiledExpression:
     """ Non-symbolic compile. """
     algebra = tapes[0].algebra
-    namespace = algebra.numspace
-
     res = codegen(*tapes)
+    if isinstance(res, MultiVector):
+        res = TapeRecorder.from_constant(algebra, res)
     name = _function_name(name or codegen.__name__, tapes)
     header = f"def {name}({', '.join(t.expr for t in tapes)}):"
     body_lines = [f"    return {res.expr}" if not isinstance(res, str) else f"    return ({res},)"]
 
-    func = _build_and_cache_func(header, body_lines, name, namespace=namespace, count_ops=False)
+    func = _build_and_cache_func(header, body_lines, name, namespace=algebra.runtime, count_ops=False)
     return CompiledExpression(
-        algebra, res.keys() if not isinstance(res, str) else (0,), func, res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
+        algebra, res.keys() if not isinstance(res, str) else (0,), _codegen_twin(func, algebra), res.mvtype, wrapped_func=wrapper(func) if wrapper else func, values_asarray=values_asarray
     )
 
 
@@ -345,16 +404,19 @@ def _compile_and_cache(func_source: str, funcname: str, namespace=None):
     which would otherwise have no file to read the generated code from.
 
     :param func_source: Complete source string of a single function.
-    :param funcname: Name of the function, also used as the linecache key.
+    :param funcname: Name of the function, also used as the linecache key. A number is appended to the key
+        if it already holds different source, since functions for other types or algebras can share a name.
     :param namespace: Execution namespace dict. Defaults to {'builtins': builtins, 'range': range}.
     :return: The compiled function object.
     """
     if namespace is None:
         namespace = {'builtins': builtins, 'range': range}
     func_locals = {}
-    exec(compile(func_source, funcname, 'exec'), namespace, func_locals)
+    lines, filename, i = func_source.splitlines(True), funcname, 1
     # mtime has to be None or else linecache.checkcache will remove it
-    linecache.cache[funcname] = (len(func_source), None, func_source.splitlines(True), funcname)  # type: ignore
+    while linecache.cache.setdefault(filename, (len(func_source), None, lines, filename))[2] != lines:  # type: ignore
+        filename, i = f'{funcname}_{i}', i + 1
+    exec(compile(func_source, filename, 'exec'), namespace, func_locals)
     return func_locals[funcname]
 
 
@@ -402,22 +464,12 @@ def _poly_cse_compute(exprs: list[RationalPolynomial], common_denom: Polynomial 
     return cse_pairs, numer_simplified, denom_simplified
 
 
-def _rp_var_name(v):
-    """Return the variable name string for a simple :class:`~kingdon.polynomial.RationalPolynomial` symbol, or ``'_'``."""
-    numer_args = getattr(getattr(v, 'numer', None), 'args', None)
-    if (numer_args and len(numer_args) == 1
-            and len(numer_args[0]) == 2
-            and numer_args[0][0] == 1):
-        return str(numer_args[0][1])
-    return '_'
-
-
 def _unpacking_target(values) -> str:
     """
     The target that unpacks an argument holding :code:`values`, however
     deep they are nested, into their names.
     """
-    return f"[{', '.join(_unpacking_target(v) if isinstance(v, (list, tuple)) else _rp_var_name(v) for v in values)}]"
+    return f"[{', '.join(_unpacking_target(v) if isinstance(v, (list, tuple)) else rat_poly_name(v) for v in values)}]"
 
 
 def unflatten(template, flat):
@@ -428,7 +480,7 @@ def unflatten(template, flat):
     return walk(template)
 
 
-def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, denom_simplified, output_mv_idx=None):
+def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, denom_simplified, output_mv_idx=None, namespace=None):
     """
     Build a Python function from pre-computed polynomial CSE results.
 
@@ -439,6 +491,7 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
     :param numer_simplified: simplified numerator poly_args per expression.
     :param denom_simplified: simplified denominator poly_args, or None.
     :param output_mv_idx: index into the argument list of the MV to write the result into (for set-style codegen).
+    :param namespace: Execution namespace dict, see :func:`_compile_and_cache`.
     :return: compiled function with docstring containing op counts.
     """
     names = list(args_dict)
@@ -477,7 +530,8 @@ def _lambdify_poly_cse(args_dict, exprs, funcname, cse_pairs, numer_simplified, 
         body_lines.append(f'    return {ret_str}')
 
     header = f'def {funcname}({", ".join(names)}):'
-    return _build_and_cache_func(header, body_lines, funcname)
+    return _build_and_cache_func(header, body_lines, funcname, namespace)
+
 
 def lambdify(
         args: dict,
@@ -487,6 +541,7 @@ def lambdify(
         func_printer=None,
         cse=False,
         output_mv_idx: int | None = None,
+        namespace: dict | None = None,
     ):
     """
     Function that turns symbolic expressions into Python functions. Heavily inspired by
@@ -530,6 +585,9 @@ def lambdify(
         This typically greatly improves performance and reduces numba's initialization time.
     :param output_mv_idx: Index of the multivector that stores the result returned by the codegen function.
         If :code:`None`, the generated function will return the values of the multivector.
+    :param namespace: The namespace the generated code runs in, which supplies the implementations of elementary
+        functions such as :code:`cos`. :class:`~kingdon.algebra.Algebra` passes its :code:`runtime` together
+        with the constants its generated code refers to by name.
     :return: Function that represents that can be used to calculate the values of exprs.
     """
     cses, _exprs = [], exprs
@@ -545,7 +603,7 @@ def lambdify(
 
                 if printer is None and func_printer is None:
                     return _lambdify_poly_cse(args, exprs, funcname, cse_pairs, numer_simplified, denom_simplified,
-                                              output_mv_idx=output_mv_idx)
+                                              output_mv_idx=output_mv_idx, namespace=namespace)
 
     tosympy = lambda x: type(x)(tosympy(v) for v in x) if isinstance(x, (list, tuple)) else x.tosympy() if hasattr(x, 'tosympy') else sympify(x)
     if cse_pairs is not None:
@@ -583,8 +641,12 @@ def lambdify(
     iterable_args = tuple(args.values())
     funcstr = func_printer.doprint(funcname, iterable_args, names, _exprs, cses=cses, output_mv_idx=output_mv_idx)
 
-    # Provide lambda expression with builtins, and compatible implementation of range
-    namespace = {'builtins': builtins, 'range': range, **(printer.namespace if hasattr(printer, 'namespace') else {})}
+    if namespace is None:
+        namespace = {}
+    namespace.setdefault('builtins', builtins)
+    namespace.setdefault('range', range)
+    if hasattr(printer, 'namespace'):
+        namespace = {**namespace, **printer.namespace}
 
     func = _compile_and_cache(funcstr, funcname, namespace)
     func.__module__ = __name__

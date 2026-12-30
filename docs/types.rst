@@ -79,6 +79,41 @@ As shown, types can be built out of each other. Use the functions from :mod:`kin
 rather than the usual :code:`p * ~q`, because these layouts are evaluated while the algebra is still
 being created and so this syntactic sugar does not exist yet at that point.
 
+Algebraic typing
+~~~~~~~~~~~~~~~~
+
 Registering a type is all it takes for kingdon to find it, since results are matched to types
 structurally. If nothing matches, you get a plain :class:`~kingdon.multivector.MultiVector`, so an
 unregistered layout is never an error. See :doc:`workings` for how the matching works.
+
+:code:`isinstance` is structural too. A normalized point in 3DPGA is a trivector, but not every trivector
+is a normalized point:
+
+.. code-block::
+
+    >>> pga = Algebra.fromname('3DPGA')
+    >>> isinstance(pga.point(name='p'), Trivector)
+    True
+    >>> isinstance(pga.trivector(name='t'), Point)
+    False
+
+This also works inside a :doc:`geometric function <geom_funcs>`. For example, a direction is an ideal point, so it has
+no Euclidean norm. Its length is the norm of its dual:
+
+.. code-block::
+
+    >>> @pga.geometric_function
+    ... def length(x):
+    ...     return x.dual().norm() if isinstance(x, Direction) else x.norm()
+    >>> p, q = pga.point([1, 2, 3]), pga.point([4, 6, 3])
+
+The difference of two normalized points is a direction and their join is a line, so both give the distance:
+
+.. code-block::
+
+    >>> print(length(q - p))
+    5.0
+    >>> print(length(p & q))
+    5.0
+
+The choice is made when the code is generated, so it does not slow down later calls.

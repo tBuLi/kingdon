@@ -12,6 +12,7 @@ Compilation
    :toctree: generated/
    :nosignatures:
 
+   CodegenNamespace
    CompiledExpression
    DirectExpression
    SymbolicPass

@@ -42,6 +42,7 @@ Compositions
    :nosignatures:
 
    Bireflection
+   composite
 
 PGA types
 ---------
