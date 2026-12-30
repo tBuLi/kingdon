@@ -72,3 +72,23 @@ def test_solve_broadcasts_a_batch_of_extensors(f_batch, b_batch, inputs):
     g = b(*inputs)
     vs = [sample(alg.vector) for _ in inputs]
     assert same(f(linalg.solve(f, g)(*vs)), g(*vs))
+
+
+@pytest.mark.parametrize('F', [
+    pytest.param(np.array([[2., 1.], [1., 1.]]), id='numpy'),
+    pytest.param(np.stack([np.eye(2), 2 * np.eye(2), 3 * np.eye(2)], axis=-1), id='batch'),
+    pytest.param([sympy.symbols('a:2'), sympy.symbols('b:2')], id='sympy'),
+])
+def test_solve_for_a_right_hand_side_without_coefficients(F):
+    alg = Algebra(2)
+    f = alg.vector(F)(Vector)
+    x = linalg.solve(f, alg.vector([], keys=()))
+    assert isinstance(x, Vector)
+    assert x.shape == f.shape
+    assert same(x, alg.vector([0, 0]))
+
+
+def test_solve_rejects_an_extensor_of_two_arguments():
+    alg = Algebra(2, namespace=np)
+    with pytest.raises(TypeError):
+        linalg.solve(alg.gp(Vector, Vector), alg.bireflection([3., 4.]))

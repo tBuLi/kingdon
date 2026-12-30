@@ -38,7 +38,11 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
     Solve :code:`f(x) = b` for the free components of `x`.
     For an extensor `b` of any arity, :code:`h = solve(f, b)` gives
     :code:`f(h(*v)) == b(*v)`.
+
+    :raises TypeError: If `f` is not an extensor of one argument.
     """
+    if f.arity != 1:
+        raise TypeError(f'Can only solve for the input of a geometric function of one argument, but {f!r} takes {f.arity}.')
     namespace = f.algebra.namespace
     moveaxis = namespace['moveaxis']
     kernel = f.kernel
@@ -54,7 +58,9 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
         Solve A x = b for the free input components x, where A is the
         linear part of `f` and b holds the free components of `target`.
         """
-        coefficients = _coefficients(target.asmvtype(type(kernel)), kernel.keys())
+        target = target.asmvtype(type(kernel))
+        # Without coefficients in b, only A can give the zeros a type and shape.
+        coefficients = _coefficients(target, kernel.keys()) if target.keys() else [0 * a[0, 0]] * len(kernel.keys())
         rhs = namespace['asarray'](f.algebra.values_asarray(coefficients))
         # Each combination of input blades is one right-hand side, and so is each batch element if they all share one matrix.
         columns = rhs.shape[1:1 + arity] if a.shape[2:] else rhs.shape[1:]
