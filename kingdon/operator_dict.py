@@ -476,7 +476,7 @@ class GeometricFunction:
         return calculate(*(mv.values() for mv in curried))
 
     @cached_property
-    def arity(self) -> int:
+    def degree(self) -> int:
         """ The number of open arguments. """
         return sum(isinstance(a, MultiVectorType) for a in self.arguments)
 
@@ -487,7 +487,7 @@ class GeometricFunction:
         geometric function. Without curried arguments it is
         :attr:`operator_dict`.
         """
-        if self.arity == len(self.arguments):
+        if self.degree == len(self.arguments):
             return self.operator_dict
         open_operator_dict = replace(self.operator_dict, code_generator=lambda _, types_in, shapes_in: _curried_code(self, types_in, shapes_in))
         open_operator_dict.codegen_input_types = {name: hint for (name, hint), arg in zip(self.codegen_input_types.items(), self.arguments) if isinstance(arg, MultiVectorType)}
@@ -503,7 +503,7 @@ class GeometricFunction:
 
     def __call__(self, *args):
         # List comprehensions are inlined on this hot path.
-        if len(args) == self.arity and all([isinstance(arg, a) for arg, a in zip(args, [a for a in self.arguments if isinstance(a, MultiVectorType)])]) and not any([isinstance(a, TapeRecorder) for a in (*args, *self.arguments)]):  # noqa: C419
+        if len(args) == self.degree and all([isinstance(arg, a) for arg, a in zip(args, [a for a in self.arguments if isinstance(a, MultiVectorType)])]) and not any([isinstance(a, TapeRecorder) for a in (*args, *self.arguments)]):  # noqa: C419
             return self._open_operator_dict(*args)
         return _bind_arguments(self, *args)
 
@@ -657,8 +657,8 @@ def _bind_arguments(f: GeometricFunction, *args):
     specializes it and a value curries it, while :code:`None` skips an
     argument. With a number for every open argument it is evaluated.
     """
-    if len(args) > f.arity:
-        raise TypeError(f'{f!r} takes {f.arity} arguments, but was given {len(args)}.')
+    if len(args) > f.degree:
+        raise TypeError(f'{f!r} takes {f.degree} arguments, but was given {len(args)}.')
     for declared, arg in zip([a for a in f.arguments if isinstance(a, MultiVectorType)], args):
         if declared in f.algebra._type_layouts:
             mv = arg.fromname(f.algebra, 'x', full_layout=False) if isinstance(arg, MultiVectorType) else arg
@@ -669,7 +669,7 @@ def _bind_arguments(f: GeometricFunction, *args):
         return operand._bind(partial(_compose, f, sum_shares=False), f.operator_dict.codegen, args)
     if any(isinstance(arg, GeometricFunction) for arg in args):
         return _compose(f, args)
-    if len(args) == f.arity and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
+    if len(args) == f.degree and not any(isinstance(arg, (NoneType, MultiVectorType)) for arg in args):
         given = iter(args)
         arguments = [next(given) if isinstance(a, MultiVectorType) else a for a in f.arguments]
         if any(isinstance(a, TapeRecorder) for a in arguments):
@@ -746,7 +746,7 @@ def _compose(f: GeometricFunction, args, sum_shares=True) -> GeometricFunction:
             hints.append(hint)
             arguments.append(_bind_argument(f.algebra, declared, arg) if isinstance(declared, MultiVectorType) else arg)
             continue
-        if shared is not None and len(shared) != arg.arity:
+        if shared is not None and len(shared) != arg.degree:
             raise TypeError(f'{arg!r} needs {len(shared)} open arguments to share them in a sum.')
         share, indices = iter(shared or ()), []
         for a, hint in zip(arg.arguments, arg.codegen_input_types.values()):
@@ -785,7 +785,7 @@ def _declared_inputs(f: GeometricFunction, types=None, shapes=None):
     """
     if types is None:
         types = tuple((t, t.sanitize_keys_grades(f.algebra, grades=getattr(t, 'layout_grades', None), full_layout=False)) for t in f.arguments if isinstance(t, MultiVectorType))
-        shapes = ((),) * f.arity
+        shapes = ((),) * f.degree
     types, shapes = iter(types), iter(shapes)
     return (tuple(next(types) if isinstance(a, MultiVectorType) else (type(a), a.keys()) for a in f.arguments),
             tuple(next(shapes) if isinstance(a, MultiVectorType) else a.shape for a in f.arguments))
@@ -794,7 +794,7 @@ def _declared_inputs(f: GeometricFunction, types=None, shapes=None):
 def _code_for_declared_types(f: GeometricFunction) -> CompiledExpression:
     """ The code for the whole layout of the declared types, which says what a geometric function returns. No curried coefficients are calculated for it. """
     inputs = _declared_inputs(f)
-    if _factors_when_curried(f.operator_dict) and f.arity < len(f.arguments):
+    if _factors_when_curried(f.operator_dict) and f.degree < len(f.arguments):
         return f.operator_dict.factors(*inputs, f.arguments)[1]
     return _code_for(f.operator_dict, *inputs)
 

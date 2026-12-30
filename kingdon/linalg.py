@@ -36,13 +36,13 @@ def matrix_power(f: GeometricFunction, n: int) -> GeometricFunction:
 def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVector | GeometricFunction:
     """
     Solve :code:`f(x) = b` for the free components of `x`.
-    For an extensor `b` of any arity, :code:`h = solve(f, b)` gives
+    For an extensor `b` of any degree, :code:`h = solve(f, b)` gives
     :code:`f(h(*v)) == b(*v)`.
 
     :raises TypeError: If `f` is not an extensor of one argument.
     """
-    if f.arity != 1:
-        raise TypeError(f'Can only solve for the input of a geometric function of one argument, but {f!r} takes {f.arity}.')
+    if f.degree != 1:
+        raise TypeError(f'Can only solve for the input of a geometric function of one argument, but {f!r} takes {f.degree}.')
     namespace = f.algebra.namespace
     moveaxis = namespace['moveaxis']
     kernel = f.kernel
@@ -53,7 +53,7 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
     fixed = {i for i, value in enumerate(fixed_part.type_layout.values()) if value is not ...}
     a = namespace['asarray'](f.algebra.values_asarray([[c for i, c in enumerate(row) if i not in fixed] for row in kernel.values()]))
 
-    def solve_linear(target, arity=0):
+    def solve_linear(target, degree=0):
         """
         Solve A x = b for the free input components x, where A is the
         linear part of `f` and b holds the free components of `target`.
@@ -63,14 +63,14 @@ def solve(f: GeometricFunction, b: MultiVector | GeometricFunction) -> MultiVect
         coefficients = _coefficients(target, kernel.keys()) if target.keys() else [0 * a[0, 0]] * len(kernel.keys())
         rhs = namespace['asarray'](f.algebra.values_asarray(coefficients))
         # Each combination of input blades is one right-hand side, and so is each batch element if they all share one matrix.
-        columns = rhs.shape[1:1 + arity] if a.shape[2:] else rhs.shape[1:]
+        columns = rhs.shape[1:1 + degree] if a.shape[2:] else rhs.shape[1:]
         rhs = rhs.reshape(rhs.shape[0], prod(columns), *rhs.shape[1 + len(columns):])
         # The array API expects matrices in the last two axes, while a kernel ends with its batch.
         x = moveaxis(namespace['linalg'].solve(*(moveaxis(m, (0, 1), (-2, -1)) for m in (a, rhs))), (-2, -1), (0, 1))
         return input_type(f.algebra, f.algebra.values_asarray(x.reshape(x.shape[0], *columns, *x.shape[2:])))
 
     if isinstance(b, GeometricFunction):
-        x = solve_linear(b.kernel, b.arity)(*(arg for arg in b.arguments if isinstance(arg, MultiVectorType)))
+        x = solve_linear(b.kernel, b.degree)(*(arg for arg in b.arguments if isinstance(arg, MultiVectorType)))
     else:
         x = solve_linear(b)
     # Subtract A⁻¹c once, since a correction inside b's kernel would scale with its arguments.

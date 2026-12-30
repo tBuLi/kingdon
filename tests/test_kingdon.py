@@ -936,7 +936,7 @@ def test_compile_operator_existence(symbolic):
     operators = alg.registry.copy()
     for op_name, op_dict in operators.items():
         if op_name == 'sqrt': continue  # Do not agree because one actually does the sqrt while the other postpones.
-        if op_dict.arity == 1:
+        if op_dict.degree == 1:
             def myfunc(x):
                 return getattr(x, op_name)()
 
@@ -1373,7 +1373,7 @@ def test_large():
         if op_name in ['proj', 'sw']:
             continue # These are defined in terms of other operators and thus do not have to be tested separately.
 
-        if op_small.arity == 1:
+        if op_small.degree == 1:
             xy_large = op_large(x)
             xy_small = op_small(x)
         else:

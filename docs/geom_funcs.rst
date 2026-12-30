@@ -22,7 +22,7 @@ The built-in operators, such as :code:`alg.gp` and :code:`alg.sw`, are geometric
 A geometric function prints each argument in its position.
 An argument that the geometric function still needs is an *open argument*, and it prints as its type.
 An argument without a declared type hint defaults to type :code:`MultiVector`.
-The number of open arguments of a geometric function is its *arity*.
+The number of open arguments of a geometric function is its *degree*.
 
 Kingdon generates the code of a geometric function at the first call with given types and keys of the inputs.
 
@@ -55,10 +55,8 @@ The goal of specialization will become clear once we start computing kernels.
 Currying
 --------
 
-When you give a number of multivector instance less than the arity of the geometric function, 
-the geometric function uses it as the value of that argument, while leaving the others open.
+Supplying a multivector for one open argument lowers the degree of the geometric function by one.
 This is *currying*.
-The result is a geometric function with one open argument fewer.
 Give :code:`None` to skip an argument, for example to curry the second argument.
 (You can also skip with a specific type to specialize and curry at the same time.)
 
@@ -191,7 +189,7 @@ This also makes a product of extensors an extensor.
 A multivector operand is curried, so :code:`R >> f` is the geometric function :code:`(a, b, c) -> R >> f(a, b, c)`.
 A sum or difference of two geometric functions is different, because the two share their open arguments.
 Thus :code:`double + rotate` has one open argument, with the declared type of the first geometric function.
-The two geometric functions must have the same arity, or the sum raises a :class:`TypeError`.
+The two geometric functions must have the same degree, or the sum raises a :class:`TypeError`.
 A decorated operator takes the open arguments of each geometric function in sequence, even when its function adds the outputs.
 
 A unary operator or multivector method also acts on the output,

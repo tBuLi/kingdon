@@ -160,11 +160,11 @@ def test_derivative_on_selected_vector_space(pga3d):
 def test_derivative_at_value(vectors):
     x, y, _, _ = vectors
     dq = alg.derivative(Vector) * square
-    assert dq.arity == 1
+    assert dq.degree == 1
     assert same(dq(x), 2 * x)
     assert same(alg.derivative(x) * square, 2 * x)
     bound = product * alg.derivative(x)
-    assert bound.arity == 1
+    assert bound.degree == 1
     assert same(bound(y), (product * alg.derivative(Vector))(x, y))
     assert same((alg.derivative(None, y) * product)(x), -x)
 
@@ -237,15 +237,15 @@ def test_operator_grades():
     assert (a + dx).grades == (1,)
 
 
-def test_specialized_field_grades_and_arity():
+def test_specialized_field_grades_and_degree():
     e1 = alg.blades.e1
     f = product(Vector, Vector)
     assert same(f(e1, e1), alg.scalar([1]))
     assert f.grades == (0, 2)
     d = alg.derivative(Vector)
     field = identity(Vector)
-    assert (field * field).arity == 2
-    assert (d * field).arity == 1
+    assert (field * field).degree == 2
+    assert (d * field).degree == 1
     assert ((e1 | d) * field).grades == (1,)
     assert identity.grades == tuple(range(alg.d + 1))
 
@@ -322,7 +322,7 @@ def test_absent_independent_argument():
     zero = alg.scalar([0])
     for derivative in (dy, dx * dy, dy ^ dy, alg.derivative(None, y)):
         field = derivative * square
-        assert field.arity == 1
+        assert field.degree == 1
         assert same(field(x), zero)
     assert same(((dx + dy) * square)(x), (dx * square)(x))
 

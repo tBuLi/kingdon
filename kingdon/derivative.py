@@ -99,7 +99,7 @@ class DifferentialOperator:
             positions += other.positions
             other = other.function
         function = compose([other, self.function] if right else [self.function, other])
-        if function.arity != len(positions):
+        if function.degree != len(positions):
             raise TypeError('A differential operator only combines with multivectors and other differential operators.')
         d = DifferentialOperator(function, positions, self.value)
         if product is ops.div and any(name.startswith(_PARTIAL) for v in d.mv.values() for _, *names in RationalPolynomial(v).denom.args for name in names):
@@ -110,7 +110,7 @@ class DifferentialOperator:
         if self.value is not None:
             applied = replace(self, value=None)._apply(f, product, right)
             # A field is constant in an absent argument, so its value leaves the open arguments intact.
-            return applied if self.positions[0] >= f.arity else applied(*(None,) * self.positions[0], self.value)
+            return applied if self.positions[0] >= f.degree else applied(*(None,) * self.positions[0], self.value)
         algebra = self.algebra
         # A field is constant in an absent argument and along a blade its declared type does not have.
         free = {(p, key) for p, mvtype in enumerate(a for a in f.arguments if isinstance(a, MultiVectorType)) for key in mvtype.sanitize_keys_grades(algebra, full_layout=False)}

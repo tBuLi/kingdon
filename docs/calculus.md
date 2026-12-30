@@ -10,7 +10,7 @@ $$
 df_x(a)=\left.\frac{d}{dt}f(x+ta)\right|_{t=0}.
 $$
 
-For several arguments, `alg.derivative(None, Vector)` differentiates the second one. The result has the same arity as the original function.
+For several arguments, `alg.derivative(None, Vector)` differentiates the second one. The result has the same degree as the original function.
 
 ```python
 from kingdon import Algebra, Vector

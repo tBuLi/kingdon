@@ -4,4 +4,4 @@
 
 The right-hand side must be convertible to the output type of `f` with `asmvtype`. A missing free component means zero and still constrains the solution. The shapes of the operands broadcast.
 
-For an extensor `g` of any arity, `kingdon.linalg.solve(f, g)` returns a geometric function `h` with the open arguments of `g` such that `f(h(...)) = g(...)`. Requiring `h` to be an extensor would exclude valid solutions. For example, subtracting a fixed point from a point gives a direction, but the inverse sends the zero direction to a normalized point.
+For an extensor `g` of any degree, `kingdon.linalg.solve(f, g)` returns a geometric function `h` with the open arguments of `g` such that `f(h(...)) = g(...)`. Requiring `h` to be an extensor would exclude valid solutions. For example, subtracting a fixed point from a point gives a direction, but the inverse sends the zero direction to a normalized point.

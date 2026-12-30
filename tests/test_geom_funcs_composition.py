@@ -151,7 +151,7 @@ def test_sum_and_difference_of_geom_funcs_share_their_arguments(f, g, a):
     assert np.allclose(m.kernel.values(), f.kernel.values() + g.kernel.values())
 
 
-def test_sum_of_geom_funcs_needs_equal_arity(alg, f, h, a):
+def test_sum_of_geom_funcs_needs_equal_degree(alg, f, h, a):
     @alg.geometric_function
     def scale(c):
         return 2 * c

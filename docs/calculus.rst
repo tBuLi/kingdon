@@ -112,7 +112,7 @@ to a function instead of a multivector, to compose the functions::
 
     >>> f, g, h = alg.reverse, alg.neg, alg.gp
     >>> F = f(g(h))
-    >>> F.arity
+    >>> F.degree
     2
     >>> F(a, b) == f(g(h(a, b)))
     True
