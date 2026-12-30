@@ -950,6 +950,15 @@ def test_compile_operator_existence(symbolic):
             assert not myfunc_compiled(u, v) - myfunc(u, v)
 
 
+def test_compiled_array_constant_belongs_to_the_input_algebra():
+    alg = Algebra(2)
+    constant = Algebra(2).multivector(np.array([1., 2., 3., 4.]))
+    f = alg.compile(lambda x: constant, alg.vector(name='x'))
+    result = f(alg.vector([1, 2]))
+    assert result.algebra is alg
+    assert np.array_equal(result.values(), constant.values())
+
+
 @pytest.mark.parametrize("symbolic", [True, False])
 def test_compile_basics(symbolic):
     alg = Algebra(3, 0, 1)

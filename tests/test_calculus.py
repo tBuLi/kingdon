@@ -249,6 +249,12 @@ def test_specialized_field_grades_and_degree():
     assert ((e1 | d) * field).grades == (1,)
     assert identity.grades == tuple(range(alg.d + 1))
 
+    a = Algebra(2, full_layout=True, extra_types=[{'name': 'Offset', 'layout': {'e': 1, 'e1': ...}}])
+    offset = a.geometric_function(lambda x: a.multivector([1, x.e1, 0, 0]), symbolic=True)
+    zero = a.geometric_function(lambda x: x.grade(2), symbolic=True)
+    assert offset(Vector).grades == (0, 1)
+    assert zero(Vector).grades == zero(a.vector([1, 2])).grades == (0,)
+
 
 def test_operator_grade_projection():
     dx, dy = alg.derivative(Vector), alg.derivative(None, Vector)

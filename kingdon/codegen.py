@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import re
 import string
-from itertools import chain
 from typing import NamedTuple, TYPE_CHECKING
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -189,24 +188,18 @@ def _symbolic_layout(mv: MultiVector) -> dict:
 
 def _function_name(name: str, mvs) -> str:
     """ The name of the code generated for these multivectors, which is always an identifier. """
-    return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv[0].type_number if isinstance(mv, list) else mv.type_number, 'X') for mv in mvs)
+    return re.sub(r'\W', '_', f'{name}_') + '_x_'.join(format(mv.type_number, 'X') for mv in mvs)
 
 
 @dataclass
 class SymbolicPass:
-    """
-    What a symbolic pass of a function gives, see :func:`do_symbolic_pass`.
-    :func:`do_compile_symbolic` lambdifies it into the code of an
-    operator. Currying extracts coefficients from its expressions before compilation.
-    """
-    name: str  # The name of the function to generate.
-    args: dict  # The symbols of each input multivector, by the name of its argument in that function.
-    keys: tuple[int]
-    exprs: list | tuple
-    mvtype: MultiVectorType
-    res_layout: dict | None
-    output_mv_idx: int | None  # The index of the multivector that the function modified using set, if any.
-    grades: tuple[int, ...]
+    """The symbolic inputs and resolved output of a geometric function."""
+    name: str
+    inputs: dict[str, MultiVector]
+    output: MultiVector
+    res_layout: dict | None = None  # Before type resolution, for matching shaped types.
+    # For .set(), output is the modified argument at this index and inputs retains the originals.
+    output_mv_idx: int | None = None
 
 
 def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
@@ -220,29 +213,25 @@ def do_symbolic_pass(codegen, *mvs, name=None) -> SymbolicPass:
 
     output = codegen(*(mv.asmvtype() for mv in mvs))
     if output is None:
-        MVType, res_layout = algebra.mvtype, None
+        res_layout = None
         output_mv_idx = next(i for i, mv in enumerate(mvs) if mv != mvs_orig[i])
-        output = res = mvs[output_mv_idx]
+        output = mvs[output_mv_idx]
         mvs = mvs_orig
     else:
         output_mv_idx = None
-        res = output.asmvtype()
-        res_layout = _symbolic_layout(res)
+        output = output.asmvtype()
+        res_layout = _symbolic_layout(output)
         # Code that was not unrolled treats every element alike, so the output is made of the same shape as the inputs.
-        unrolled = any(isinstance(mv, list) or mv.shape for mv in mvs)
-        shape = res.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
+        unrolled = any(mv.shape for mv in mvs)
+        shape = output.shape if unrolled else max((type(mv)._type_shape for mv in mvs), key=len)
         MVType, layout = resolve_layout(algebra._type_layouts, res_layout, default=algebra.mvtype, shape=tuple(shape))
 
-        if layout:
-            # In full_layout mode the result carries every free component of its type.
-            res = dict(res.items())
-            res = {k: res.get(k, 0) for k, v in layout.items()
-                   if v == ... and (algebra.full_layout or k in res)}
+        items = dict(output.items())
+        keys = tuple(k for k, v in layout.items() if v is ... and (algebra.full_layout or k in items)) if layout else output.keys()
+        output = MVType.fromkeysvalues(algebra, keys, [items.get(k, 0) for k in keys], raw=True)
 
-    args = {arg_name: [tuple(chain(*(x.values() for x in arg)))] if isinstance(arg, list) else arg.values()
-            for arg_name, arg in zip(string.ascii_uppercase, mvs)}
-    keys = () if output_mv_idx is not None else tuple(res.keys())
-    return SymbolicPass(_function_name(name or codegen.__name__, mvs), args, keys, list(res.values()), MVType, res_layout, output_mv_idx, output.grades)
+    inputs = dict(zip(string.ascii_uppercase, mvs))
+    return SymbolicPass(_function_name(name or codegen.__name__, mvs), inputs, output, res_layout, output_mv_idx)
 
 
 def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs: dict | None = None) -> CompiledExpression:
@@ -260,13 +249,18 @@ def do_compile_symbolic(codegen, *mvs, name=None, lambdifier=None, wrapper=None,
     :return: Instance of :class:`CompiledExpression`.
     """
     symbolic_pass = do_symbolic_pass(codegen, *mvs, name=name)
-    return compile_symbolic_pass(symbolic_pass, mvs[0].algebra, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
+    return compile_symbolic_pass(symbolic_pass, lambdifier, wrapper, values_asarray, lambdifier_kwargs)
 
 
-def compile_symbolic_pass(symbolic_pass: SymbolicPass, algebra, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
+def compile_symbolic_pass(symbolic_pass: SymbolicPass, lambdifier=None, wrapper=None, values_asarray=None, lambdifier_kwargs=None) -> CompiledExpression:
     """ Lambdify a prepared symbolic pass using its resolved output layout and destination index. """
-    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(symbolic_pass.args, symbolic_pass.exprs, funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=symbolic_pass.output_mv_idx)
-    return CompiledExpression(algebra, symbolic_pass.keys, _codegen_twin(func, algebra), symbolic_pass.mvtype, symbolic_pass.output_mv_idx, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
+    output = symbolic_pass.output
+    algebra = output.algebra
+    destination = symbolic_pass.output_mv_idx
+    args = {name: mv.values() for name, mv in symbolic_pass.inputs.items()}
+    func = partial(lambdifier or lambdify, **(lambdifier_kwargs or {}))(args, output.values(), funcname=symbolic_pass.name, cse=algebra.cse, output_mv_idx=destination)
+    keys = output.keys() if destination is None else ()
+    return CompiledExpression(algebra, keys, _codegen_twin(func, algebra), type(output), destination, wrapper(func) if wrapper else func, values_asarray=values_asarray, res_layout=symbolic_pass.res_layout)
 
 
 def _codegen_twin(func, algebra):

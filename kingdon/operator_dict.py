@@ -148,7 +148,7 @@ def compile_symbolic(operator: OperatorDict, types_in, shapes_in) -> CompiledExp
         symbolic_pass = operator.symbolic_pass(types_in, shapes_in)
     else:
         symbolic_pass = do_symbolic_pass(operator.codegen, *_symbolic_mvs(operator, types_in, shapes_in, operator.codegen_symbolcls), name=operator.name)
-    return compile_symbolic_pass(symbolic_pass, operator.algebra, **_codegen_options(operator))._replace(simplify=True)
+    return compile_symbolic_pass(symbolic_pass, **_codegen_options(operator))._replace(simplify=True)
 
 
 def compile_recorded(operator: OperatorDict, types_in, shapes_in) -> CompiledExpression:
@@ -321,40 +321,41 @@ def _factors_when_curried(operator: OperatorDict) -> bool:
 def _factor_code(operator, types, shapes, positions):
     """Compile the two factors using the output layout of the original symbolic pass."""
     source = operator.symbolic_pass(types, shapes)
-    held = {arg: v for i, (arg, v) in enumerate(source.args.items()) if i in positions}
-    remaining = {arg: v for i, (arg, v) in enumerate(source.args.items()) if i not in positions}
-    symbols = [rat_poly_names(values) for values in remaining.values()]
+    held = {arg: v for i, (arg, v) in enumerate(source.inputs.items()) if i in positions}
+    remaining = {arg: v for i, (arg, v) in enumerate(source.inputs.items()) if i not in positions}
+    symbols = [rat_poly_names(mv.values()) for mv in remaining.values()]
     taken = set().union(*symbols)
     name = 'K'
     while any(symbol.startswith(name) for symbol in taken | remaining.keys()):
         name += '_'
-    coefficients, exprs = extract_coefficients(source.exprs, taken, name + '_')
+    coefficients, exprs = extract_coefficients(source.output.values(), taken, name + '_')
     k = _shaped_symbols(operator.algebra, name, Scalar[len(coefficients)], (0,), RationalPolynomial.fromname)
-    output = open_output_index(source.output_mv_idx, positions)
+    destination = open_output_index(source.output_mv_idx, positions)
     # Tuples keep heterogeneous coefficients and an empty Scalar[0] usable by numerical wrappers.
-    calculate = SymbolicPass(source.name + '_coefficients', held, (0,), (tuple(coefficients),), Scalar, None, None, (0,))
-    apply = replace(source, name=source.name + '_curried', args={name: k.values(), **remaining},
-                    exprs=exprs, output_mv_idx=None if output is None else output + 1)
+    scalar = Scalar.fromkeysvalues(operator.algebra, (0,), (tuple(coefficients),), raw=True)
+    calculate = SymbolicPass(source.name + '_coefficients', held, scalar)
+    output = source.output.fromkeysvalues(operator.algebra, source.output.keys(), exprs, raw=True)
+    apply = replace(source, name=source.name + '_curried', inputs={name: k, **remaining},
+                    output=output, output_mv_idx=None if destination is None else destination + 1)
 
     @cache
     def entries():
-        algebra = operator.algebra
-        inputs = [t for i, t in enumerate(types) if i not in positions]
-        axes = [{symbol: _layout_keys(algebra, mvtype).index(key) for symbol, key in zip(names, keys)}
-                for names, (mvtype, keys) in zip(symbols, inputs)]
-        def fixed_component(mvtype):
-            layout = algebra._type_layouts.get(mvtype, {})
-            return next(((i, v) for i, v in enumerate(layout.values()) if v is not ... and v), None)
+        def fixed_component(mv):
+            return next(((i, v) for i, v in enumerate(mv.type_layout.values()) if v is not ... and v), None)
 
-        fixed = [fixed_component(mvtype) for mvtype, _ in inputs]
+        fixed = [fixed_component(mv) for mv in remaining.values()]
         # A nonzero fixed output needs a homogeneous coordinate in every input.
-        if None in fixed and fixed_component(source.mvtype):
+        if None in fixed and fixed_component(source.output):
             return None
+        axes = []
+        for mv, names in zip(remaining.values(), symbols):
+            keys = _layout_keys(mv.algebra, type(mv))
+            axes.append({symbol: keys.index(key) for symbol, key in zip(names, mv.keys())})
         return kernel_entries(exprs, rat_poly_names(k.values()), axes, fixed)
 
     options = _codegen_options(operator)
-    return (compile_symbolic_pass(calculate, operator.algebra, **options),
-            compile_symbolic_pass(apply, operator.algebra, **options)._replace(output_mv_idx=output, simplify=True),
+    return (compile_symbolic_pass(calculate, **options),
+            compile_symbolic_pass(apply, **options)._replace(output_mv_idx=destination, simplify=True),
             entries)
 
 
@@ -577,7 +578,7 @@ class GeometricFunction:
     @property
     def grades(self) -> tuple[int]:
         """Output grades for the declared layouts, fixed components included."""
-        return self.operator_dict.symbolic_pass(*_declared_inputs(self)).grades
+        return self.operator_dict.symbolic_pass(*_declared_inputs(self)).output.grades
 
     @property
     def shape(self) -> Shape:

@@ -135,7 +135,7 @@ One run of the Python function that defines a geometric function, on symbolic mu
 _Avoid_: symbolic run
 
 **Output grades**:
-The grades present in the output layout of a **geometric function** for the full input layouts of its **specialization**, including fixed components.
+The grades of the resolved output multivector of a **symbolic pass** over the full input **layouts** of a **specialization**. These include the grades of **fixed components**.
 
 **Differential operator**:
 A linear operator on a **geometric function** whose multivector coefficients act by the chosen product on derivatives of the function.
