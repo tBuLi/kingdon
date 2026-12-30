@@ -683,17 +683,18 @@ def _bind_argument(algebra, declared: type, arg):
     """
     What an open argument of the :code:`declared` type becomes when it
     is given :code:`arg`: still open for a type or :code:`None`, curried
-    for a value.
+    for a value or composed with a geometric function.
     """
     if arg is None:
         return declared
     if isinstance(arg, MultiVectorType):
         return arg
-    mv = arg if isinstance(arg, (MultiVector, TapeRecorder)) else Scalar.fromkeysvalues(algebra, (0,), [arg])
-    if mv.algebra != algebra:
-        raise AlgebraError("Cannot multiply elements of different algebra's.")
+    if not isinstance(arg, (GeometricFunction, TapeRecorder, MultiVector)):
+        arg = Scalar.fromkeysvalues(algebra, (0,), [arg])
+    if arg.algebra != algebra:
+        raise AlgebraError('The arguments belong to different algebras.')
     # Times one copies an array, keeps a tensor in its autograd graph and is the same number or symbol, so the geometric function keeps the value it was given.
-    return mv if isinstance(mv, TapeRecorder) else mv.map(lambda v: v * 1)
+    return arg if isinstance(arg, (GeometricFunction, TapeRecorder)) else arg.map(lambda v: v * 1)
 
 
 def _with_arguments(f: GeometricFunction, arguments: tuple) -> GeometricFunction:
@@ -740,11 +741,11 @@ def _compose(f: GeometricFunction, args, sum_shares=True) -> GeometricFunction:
     # The plan says where each argument of f comes from: an argument of the new function, or the operator of a geometric function operand on several of them.
     args, hints, arguments, plan, shared = iter(args), [], [], [], None
     for declared, hint in zip(f.arguments, operator.codegen_input_types.values()):
-        arg = next(args, None) if isinstance(declared, MultiVectorType) else declared
+        arg = _bind_argument(f.algebra, declared, next(args, None)) if isinstance(declared, MultiVectorType) else declared
         if not isinstance(arg, GeometricFunction):
             plan.append((None, (len(arguments),)))
             hints.append(hint)
-            arguments.append(_bind_argument(f.algebra, declared, arg) if isinstance(declared, MultiVectorType) else arg)
+            arguments.append(arg)
             continue
         if shared is not None and len(shared) != arg.degree:
             raise TypeError(f'{arg!r} needs {len(shared)} open arguments to share them in a sum.')
