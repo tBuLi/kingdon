@@ -387,16 +387,19 @@ def _compile_and_cache(func_source: str, funcname: str, namespace=None):
     which would otherwise have no file to read the generated code from.
 
     :param func_source: Complete source string of a single function.
-    :param funcname: Name of the function, also used as the linecache key.
+    :param funcname: Name of the function, also used as the linecache key. A number is appended to the key
+        if it already holds different source, since functions for other types or algebras can share a name.
     :param namespace: Execution namespace dict. Defaults to {'builtins': builtins, 'range': range}.
     :return: The compiled function object.
     """
     if namespace is None:
         namespace = {'builtins': builtins, 'range': range}
     func_locals = {}
-    exec(compile(func_source, funcname, 'exec'), namespace, func_locals)
+    lines, filename, i = func_source.splitlines(True), funcname, 1
     # mtime has to be None or else linecache.checkcache will remove it
-    linecache.cache[funcname] = (len(func_source), None, func_source.splitlines(True), funcname)  # type: ignore
+    while linecache.cache.setdefault(filename, (len(func_source), None, lines, filename))[2] != lines:  # type: ignore
+        filename, i = f'{funcname}_{i}', i + 1
+    exec(compile(func_source, filename, 'exec'), namespace, func_locals)
     return func_locals[funcname]
 
 

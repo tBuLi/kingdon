@@ -1,3 +1,4 @@
+import inspect
 import pytest
 import itertools
 
@@ -304,3 +305,9 @@ def test_lambdifier_sympy():
         return ops.gp(x, ops.reverse(x))
     assert normsq(u).e == pytest.approx(5.)
     assert normsq[(u,)].func.__name__ == '_lambdifygenerated'
+
+
+def test_getsource_tells_functions_with_the_same_blades_apart():
+    alg = Algebra.fromname('3DPGA')
+    direction, point = (alg.reverse[mv].func.__wrapped__ for mv in (alg.direction(name='x'), alg.point(name='x')))
+    assert inspect.getsource(direction) != inspect.getsource(point)
